@@ -2693,6 +2693,10 @@ static int switch_to_next_part(struct representation *pls)
 
     if (!src)
         return 0;
+    /* live: a Period that is announced before it begins is not there yet,
+     * and the last segments of the one before may still come */
+    if (c->is_live && av_gettime() / 1000 - c->availability_start_time * 1000 < src->period_start + 4000)
+        return 0;
     ret = load_part(c, pls, src);
     if (ret < 0)
         return ret;
@@ -4330,6 +4334,8 @@ static int dash_seek_multi_period(AVFormatContext *s, struct representation *pls
     pls->cur_seq_no = part_seq_at(pls, t);
     if (!c->is_live && !pls->n_fragments)
         pls->cur_seq_no = FFMIN(pls->cur_seq_no, FFMAX(pls->last_seq_no, pls->first_seq_no));
+    else if (c->is_live && !pls->n_fragments && !pls->n_timelines)
+        pls->cur_seq_no = FFMAX(pls->cur_seq_no, calc_min_seg_no(s, pls)); /* not before the time shift buffer */
     return dry_run ? 0 : reopen_demux_for_component(s, pls);
 }
 

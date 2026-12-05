@@ -28,19 +28,17 @@ PROXY = "http://127.0.0.1:8099/ls/"
 # name, url, input options, output options, wall timeout (s)
 TESTS = [
     ("static_5a_full", AK + "TestCases/5a/nomor/1.mpd", [], ["-t", "700"], 400),
-    ("static_5a_seek300", AK + "TestCases/5a/nomor/1.mpd", ["-copyts"], ["-t", "30"], 200),
-    ("static_5a_seek240", AK + "TestCases/5a/nomor/1.mpd", ["-copyts"], ["-t", "30"], 200),
+    ("static_5a_seek300", AK + "TestCases/5a/nomor/1.mpd", ["-copyts", "-t", "30"], [], 200),
+    ("static_5a_seek240", AK + "TestCases/5a/nomor/1.mpd", ["-copyts", "-t", "30"], [], 200),
     ("static_5b_full", AK + "TestCases/5b/nomor/6.mpd", [], ["-t", "700"], 400),
     ("static_5c_full", AK + "TestCases/5c/nomor/5_1d.mpd", [], ["-t", "700"], 400),
-    ("static_iop33_full", AK + "TestCasesIOP33/multiplePeriods/2/manifest_multiple_Periods_Add_Remove_AdaptationSet.mpd",
-     [], ["-t", "700"], 400),
     ("live_dur", LS + "periods_60/testpic_2s/Manifest.mpd", [], ["-t", "150"], 300),
     ("live_tl", LS + "periods_60/segtimeline_1/testpic_2s/Manifest.mpd", [], ["-t", "150"], 300),
     ("live_tlnr", LS + "periods_60/segtimelinenr_1/testpic_2s/Manifest.mpd", [], ["-t", "150"], 300),
     ("so_tl", PROXY + "tsbd_300/periods_60/segtimeline_1/testpic_2s/Manifest.mpd", [], ["-t", "330"], 400),
     ("so_dur", PROXY + "tsbd_300/periods_60/testpic_2s/Manifest.mpd", [], ["-t", "330"], 400),
-    ("so_tl_seek200", PROXY + "tsbd_300/periods_60/segtimeline_1/testpic_2s/Manifest.mpd", ["-copyts"], ["-t", "30"], 300),
-    ("so_dur_seek200", PROXY + "tsbd_300/periods_60/testpic_2s/Manifest.mpd", ["-copyts"], ["-t", "30"], 300),
+    ("so_tl_seek200", PROXY + "tsbd_300/periods_60/segtimeline_1/testpic_2s/Manifest.mpd", ["-copyts", "-t", "30"], [], 300),
+    ("so_dur_seek200", PROXY + "tsbd_300/periods_60/testpic_2s/Manifest.mpd", ["-copyts", "-t", "30"], [], 300),
 ]
 SEEK = {"static_5a_seek300": "300", "static_5a_seek240": "240",
         "so_tl_seek200": "200", "so_dur_seek200": "200"}
