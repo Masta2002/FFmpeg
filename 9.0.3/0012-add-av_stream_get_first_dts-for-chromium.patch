@@ -1,0 +1,44 @@
+From f1488504aa4692793f4691e023eafa092d21cf64 Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Wed, 4 Nov 2026 08:19:29 +0100
+Subject: [PATCH] OE-A: 0013-add-av_stream_get_first_dts-for-chromium
+
+(cherry picked from commit c0c8e66a01c5bc49b8d7e84b4e5312d08f0e7811)
+---
+ libavformat/avformat.h | 4 ++++
+ libavformat/utils.c    | 7 +++++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/libavformat/avformat.h b/libavformat/avformat.h
+index a492d075142f9efb1d3c47c2ae27434045a5951d..e2df4b558a8c973c1e1dfb2dbc2fed1ff96783c5 100644
+--- a/libavformat/avformat.h
++++ b/libavformat/avformat.h
+@@ -1229,6 +1229,10 @@ typedef struct AVStreamGroup {
+ 
+ struct AVCodecParserContext *av_stream_get_parser(const AVStream *s);
+ 
++// Chromium: We use the internal field first_dts vvv
++int64_t    av_stream_get_first_dts(const AVStream *st);
++// Chromium: We use the internal field first_dts ^^^
++
+ #define AV_PROGRAM_RUNNING 1
+ 
+ /**
+diff --git a/libavformat/utils.c b/libavformat/utils.c
+index cb0ae7444e8831430102ca34cdf95b8915abe452..793dd6301d6823ff70c1e25134469c4d88cf3e19 100644
+--- a/libavformat/utils.c
++++ b/libavformat/utils.c
+@@ -95,6 +95,13 @@ static int append_packet_chunked(AVIOContext *s, AVPacket *pkt, int size)
+     return pkt->size > orig_size ? pkt->size - orig_size : ret;
+ }
+ 
++// Chromium: We use the internal field first_dts vvv
++int64_t av_stream_get_first_dts(const AVStream *st)
++{
++  return cffstream(st)->first_dts;
++}
++// Chromium: We use the internal field first_dts ^^^
++
+ int av_get_packet(AVIOContext *s, AVPacket *pkt, int size)
+ {
+ #if FF_API_INIT_PACKET

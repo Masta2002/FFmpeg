@@ -1,0 +1,27 @@
+From b4b04157d5ecffdd5fffa85eb9139c87b93f5158 Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Wed, 4 Nov 2026 08:19:26 +0100
+Subject: [PATCH] OE-A: 0002-fix-mpegts
+
+(cherry picked from commit f9a63ccb21617338af34ae1516f2318abc804fb9)
+---
+ libavformat/mpegts.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/libavformat/mpegts.c b/libavformat/mpegts.c
+index c7988eedcc4f851a95c83a1b818f31e7b866e2a6..b2c40c4b7ad359f7e7720020ac0d2e516abb62ee 100644
+--- a/libavformat/mpegts.c
++++ b/libavformat/mpegts.c
+@@ -1149,10 +1149,12 @@ static int new_pes_packet(PESContext *pes, AVPacket *pkt)
+     pes->buffer = NULL;
+     reset_pes_packet_state(pes);
+ 
++    /*
+     sd = av_packet_new_side_data(pkt, AV_PKT_DATA_MPEGTS_STREAM_ID, 1);
+     if (!sd)
+         return AVERROR(ENOMEM);
+     *sd = pes->stream_id;
++    */
+ 
+     if (pes->st->codecpar->codec_id == AV_CODEC_ID_TIMED_ID3) {
+         int ret = timed_id3_update_metadata(pes->st, pkt);

@@ -1,0 +1,191 @@
+From aecb87df9c8140f1e0dd98b1ea82c020bfe6001e Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Mon, 21 Dec 2026 08:41:24 +0100
+Subject: [PATCH] avformat/webvttdec, subtitles: STYLE/REGION, X-TIMESTAMP-MAP,
+ seek
+
+Part of the topic series over n9.0.3, cut from oe-alliance/FFmpeg
+release/9.0-oe 59f2103b07: this patch takes the state of its files there.
+
+Files:
+  libavformat/subtitles.c
+  libavformat/webvttdec.c
+
+Source commits (release/9.0-oe, oldest first; * = also in another patch):
+  2026-11-04 db031e455f fixed parsing webvtt with STYLE and REGION block
+  2026-11-04 bc5f96e45a [FFmpeg-devel,v2,1/2] avformat/webvttdec: Add support for HLS WebVTT MPEG timestamp map
+  2026-11-04 f6842b3498 webvttdec: option to insert fake subtitle at the end
+  2026-11-04 3a111df86d subtitles: fixed subtitle search after seek
+---
+ libavformat/subtitles.c | 19 ++++++++++--
+ libavformat/webvttdec.c | 66 +++++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 80 insertions(+), 5 deletions(-)
+
+diff --git a/libavformat/subtitles.c b/libavformat/subtitles.c
+index 69e4df88a31f381412fe3d47cae962e6127afdec..89caaff41b189c9afcffce79cc4365d735f73fe4 100644
+--- a/libavformat/subtitles.c
++++ b/libavformat/subtitles.c
+@@ -281,13 +281,28 @@ int ff_subtitles_queue_seek(FFDemuxSubtitlesQueue *q, AVFormatContext *s, int st
+ 
+         if (idx < 0)
+             return idx;
+-        for (i = idx; i < q->nb_subs && q->subs[i]->pts < min_ts; i++)
++        for (i = idx; i < q->nb_subs; i++)
++        {
+             if (stream_index == -1 || q->subs[i]->stream_index == stream_index)
+                 idx = i;
+-        for (i = idx; i > 0 && q->subs[i]->pts > max_ts; i--)
++
++            if(q->subs[i]->pts >= min_ts)
++            {
++                break;
++            }
++        }
++
++        for (i = idx; i > 0; i--)
++        {
+             if (stream_index == -1 || q->subs[i]->stream_index == stream_index)
+                 idx = i;
+ 
++            if(q->subs[i]->pts <= max_ts)
++            {
++                break;
++            }
++        }
++
+         ts_selected = q->subs[idx]->pts;
+         if (ts_selected < min_ts || ts_selected > max_ts)
+             return AVERROR(ERANGE);
+diff --git a/libavformat/webvttdec.c b/libavformat/webvttdec.c
+index 4ca1e939b188faabb9acf6e220d183c9543f4c8c..5bfe7ec2a6d6959de8c446b889c587712c74856b 100644
+--- a/libavformat/webvttdec.c
++++ b/libavformat/webvttdec.c
+@@ -36,6 +36,8 @@ typedef struct {
+     const AVClass *class;
+     FFDemuxSubtitlesQueue q;
+     int kind;
++    int prefer_hls_mpegts_pts;
++    int fake_last_subtitle;
+ } WebVTTContext;
+ 
+ static int webvtt_probe(const AVProbeData *p)
+@@ -58,12 +60,21 @@ static int64_t read_ts(const char *s)
+     return AV_NOPTS_VALUE;
+ }
+ 
++static int64_t convert_to_hls_mpegts_ts(int64_t timestamp, int64_t offset)
++{
++     return (timestamp * 90 + offset) & ((1LL << 33) - 1);
++}
++
+ static int webvtt_read_header(AVFormatContext *s)
+ {
+     WebVTTContext *webvtt = s->priv_data;
+     AVBPrint cue;
+     int res = 0;
+     AVStream *st = avformat_new_stream(s, NULL);
++    int has_hls_timestamp_map = 0;
++    int64_t hls_ts_offset = 0;
++    int64_t pos = 0;
++    AVPacket *sub;
+ 
+     if (!st)
+         return AVERROR(ENOMEM);
+@@ -76,8 +87,6 @@ static int webvtt_read_header(AVFormatContext *s)
+ 
+     for (;;) {
+         int i;
+-        int64_t pos;
+-        AVPacket *sub;
+         const char *p, *identifier, *settings;
+         size_t identifier_len, settings_len;
+         int64_t ts_start, ts_end;
+@@ -97,8 +106,36 @@ static int webvtt_read_header(AVFormatContext *s)
+             !strncmp(p, "WEBVTT", 6) ||
+             !strncmp(p, "STYLE", 5) ||
+             !strncmp(p, "REGION", 6) ||
+-            !strncmp(p, "NOTE", 4))
++            !strncmp(p, "NOTE", 4)) {
++
++            if (webvtt->prefer_hls_mpegts_pts) {
++                /*
++                 * WebVTT files in HLS streams contain a timestamp offset for
++                 * syncing with the main stream:
++                 *
++                 * X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000
++                 * (LOCAL and MPEGTS can be reversed even though HLS spec
++                 *  does not say so)
++                 */
++
++                const char *hls_timestamp_map = strstr(p, "\nX-TIMESTAMP-MAP=");
++                if (hls_timestamp_map) {
++                    const char *native_str = strstr(hls_timestamp_map, "LOCAL:");
++                    const char *mpegts_str = strstr(hls_timestamp_map, "MPEGTS:");
++                    if (native_str && mpegts_str) {
++                        int64_t native_ts = read_ts(native_str + 6);
++                        int64_t mpegts_ts = strtoll(mpegts_str + 7, NULL, 10);
++
++                        if (native_ts != AV_NOPTS_VALUE) {
++                            hls_ts_offset = mpegts_ts - native_ts * 90;
++                            has_hls_timestamp_map = 1;
++                            avpriv_set_pts_info(st, 33, 1, 90000);
++                        }
++                    }
++                }
++            }
+             continue;
++        }
+ 
+         /* optional cue identifier (can be a number like in SRT or some kind of
+          * chaptering id) */
+@@ -119,6 +156,9 @@ static int webvtt_read_header(AVFormatContext *s)
+                 p++;
+         }
+ 
++        if (!strstr(p, "-->"))
++            continue;
++
+         /* cue timestamps */
+         if ((ts_start = read_ts(p)) == AV_NOPTS_VALUE)
+             break;
+@@ -129,6 +169,12 @@ static int webvtt_read_header(AVFormatContext *s)
+         if ((ts_end = read_ts(p)) == AV_NOPTS_VALUE)
+             break;
+ 
++        if (has_hls_timestamp_map) {
++            /* convert and truncate to MPEG TS timestamps */
++            ts_start = convert_to_hls_mpegts_ts(ts_start, hls_ts_offset);
++            ts_end = convert_to_hls_mpegts_ts(ts_end, hls_ts_offset);
++        }
++
+         /* optional cue settings */
+         p += strcspn(p, "\n\r\t ");
+         while (*p == '\t' || *p == ' ')
+@@ -166,6 +212,18 @@ static int webvtt_read_header(AVFormatContext *s)
+         SET_SIDE_DATA(settings,   AV_PKT_DATA_WEBVTT_SETTINGS);
+     }
+ 
++    if (webvtt->fake_last_subtitle) {
++        /* insert fake end packet to prevent EOF before video/audio stream ends */
++        sub = ff_subtitles_queue_insert(&webvtt->q, "", 0, 0);
++        if (!sub) {
++            res = AVERROR(ENOMEM);
++            goto end;
++        }
++        sub->pos = pos + INT64_C(1);
++        sub->pts = INT64_MAX - INT64_C(2);
++        sub->duration = INT64_C(1);
++    }
++
+     ff_subtitles_queue_finalize(s, &webvtt->q);
+ 
+ end:
+@@ -203,6 +261,8 @@ static const AVOption options[] = {
+         { "captions",     "WebVTT captions kind",     0, AV_OPT_TYPE_CONST, { .i64 = AV_DISPOSITION_CAPTIONS },     INT_MIN, INT_MAX, KIND_FLAGS, .unit = "webvtt_kind" },
+         { "descriptions", "WebVTT descriptions kind", 0, AV_OPT_TYPE_CONST, { .i64 = AV_DISPOSITION_DESCRIPTIONS }, INT_MIN, INT_MAX, KIND_FLAGS, .unit = "webvtt_kind" },
+         { "metadata",     "WebVTT metadata kind",     0, AV_OPT_TYPE_CONST, { .i64 = AV_DISPOSITION_METADATA },     INT_MIN, INT_MAX, KIND_FLAGS, .unit = "webvtt_kind" },
++    { "prefer_hls_mpegts_pts", "Use WebVTT embedded HLS MPEGTS timestamps if available.", OFFSET(prefer_hls_mpegts_pts), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 1, KIND_FLAGS },
++    { "fake_last_subtitle", "Insert fake last subtitle to prevent subtitle stream end befor audio/video", OFFSET(fake_last_subtitle), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 1, KIND_FLAGS },
+     { NULL }
+ };
+ 

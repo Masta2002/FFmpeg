@@ -1,0 +1,72 @@
+From 673c68353a3569f8381ca76023a16f3e4c1f0903 Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Mon, 21 Dec 2026 08:41:24 +0100
+Subject: [PATCH] build: MIPS32 R5/R6 ISA check, make races of the shell
+ redirects
+
+Part of the topic series over n9.0.3, cut from oe-alliance/FFmpeg
+release/9.0-oe 59f2103b07: this patch takes the state of its files there.
+
+Files:
+  configure
+  ffbuild/common.mak
+  libswscale/x86/Makefile
+
+Source commits (release/9.0-oe, oldest first; * = also in another patch):
+  2026-11-15 db7e9f8d74 configure: check the MIPS32 R5/R6 ISA level again
+  2025-12-11 5f247f1430 ffbuild/common.mak: ensure target directories are created before running shell redirects into them
+  2026-09-11 9310ee8fe3 An easy to reproduce make race:
+---
+ configure               | 4 ++++
+ ffbuild/common.mak      | 4 ++--
+ libswscale/x86/Makefile | 4 +++-
+ 3 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/configure b/configure
+index 01aa1269d0d0bfbb166559340c05b20200317a65..807b4d31e90dc99ba27bdc131bb501494d2c4aa7 100755
+--- a/configure
++++ b/configure
+@@ -6731,6 +6731,10 @@ elif enabled mips; then
+ 
+         disable mips32r6 && disable mips32r5 && disable mips32r2
+     else
++        enabled mips32r6 && check_inline_asm mips32r6 '"aui $0, $0, 0"' &&
++            disable mips32r5 && disable mips32r2
++
++        enabled mips32r5 && check_inline_asm mips32r5 '"eretnc"'
+         enabled mips32r2 && check_inline_asm mips32r2 '"ext $0, $0, 0, 1"'
+ 
+         disable mips64r6 && disable mips64r5 && disable mips64r2
+diff --git a/ffbuild/common.mak b/ffbuild/common.mak
+index 059de5abf3c52bb9bb2079d9f7c1503dda9e5993..9ca72190cc5a855a6977094fd3f5cf9adcb0cf6d 100644
+--- a/ffbuild/common.mak
++++ b/ffbuild/common.mak
+@@ -114,8 +114,8 @@ $(BIN2CEXE): ffbuild/bin2c_host.o
+ 	$(HOSTLD) $(HOSTLDFLAGS) $(HOSTLD_O) $^ $(HOSTEXTRALIBS)
+ 
+ RUN_BIN2C = $(BIN2C) $(patsubst $(SRC_PATH)/%,$(SRC_LINK)/%,$<) $@ $(subst .,_,$(basename $(notdir $@)))
+-RUN_GZIP  = $(M)gzip -nc9 $(patsubst $(SRC_PATH)/%,$(SRC_LINK)/%,$<) >$@
+-RUN_MINIFY = $(M)sed 's!/\\*.*\\*/!!g' $< | tr '\n' ' ' | tr -s ' ' | sed 's/^ //; s/ $$//' > $@
++RUN_GZIP  = mkdir -p $(dir $@) && $(M)gzip -nc9 $(patsubst $(SRC_PATH)/%,$(SRC_LINK)/%,$<) >$@
++RUN_MINIFY = mkdir -p $(dir $@) && $(M)sed 's!/\\*.*\\*/!!g' $< | tr '\n' ' ' | tr -s ' ' | sed 's/^ //; s/ $$//' > $@
+ %.gz: TAG = GZIP
+ %.min: TAG = MINIFY
+ 
+diff --git a/libswscale/x86/Makefile b/libswscale/x86/Makefile
+index 0f7a3dbf2d037c0b1f9f80f605e379d64c029645..f56a5a47d3eecbde731818aafb42aa01fda2750a 100644
+--- a/libswscale/x86/Makefile
++++ b/libswscale/x86/Makefile
+@@ -1,3 +1,5 @@
++OUTDIRS += $(SUBDIR)x86
++
+ OBJS                            += x86/rgb2rgb.o                        \
+                                    x86/swscale.o                        \
+                                    x86/yuv2rgb.o                        \
+@@ -31,6 +33,6 @@ $(SUBDIR)x86/ops_common.o: $(SUBDIR)x86/uops_macros.gen.asm
+ $(SUBDIR)x86/ops_int.o: $(SUBDIR)x86/uops_macros.gen.asm
+ $(SUBDIR)x86/ops_float.o: $(SUBDIR)x86/uops_macros.gen.asm
+ $(SUBDIR)x86/uops_macros.gen.asm: $(SRC_PATH)/libswscale/x86/uops_macros.asm.h \
+-                                  $(SRC_PATH)/libswscale/uops_macros.h
++                                  $(SRC_PATH)/libswscale/uops_macros.h | $(SUBDIR)x86
+ 	$(HOSTCC) $(HOSTCC_E) $(CPPFLAGS) $<
+ endif

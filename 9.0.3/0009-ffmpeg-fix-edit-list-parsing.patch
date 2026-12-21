@@ -1,0 +1,25 @@
+From 7cb73d8681cc20b9517292e15765cc3fd8ab9992 Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Wed, 4 Nov 2026 08:19:28 +0100
+Subject: [PATCH] OE-A: 0009-ffmpeg-fix-edit-list-parsing
+
+(cherry picked from commit 03202720cdf13c7c30d0644543bf13447fe6f471)
+---
+ libavformat/mov.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index 662e8bb56d799d76007c8aeef3a485aa11ddf27d..5475a8e4df75daf067336b00b0c6f3b6ae18618e 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -4543,8 +4543,10 @@ static void mov_fix_index(MOVContext *mov, AVStream *st)
+ 
+             if (tts_data_old && tts_index_old < tts_count_old) {
+                 curr_ctts = tts_data_old[tts_index_old].offset;
++                /*
+                 av_log(mov->fc, AV_LOG_TRACE, "stts: %"PRId64" ctts: %"PRId64", tts_index: %"PRId64", tts_count: %"PRId64"\n",
+                        curr_cts, curr_ctts, tts_index_old, tts_count_old);
++                */
+                 curr_cts += curr_ctts;
+                 tts_sample_old++;
+                 if (tts_sample_old == tts_data_old[tts_index_old].count) {
