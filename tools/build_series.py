@@ -1,6 +1,6 @@
 """Build the topic patch series of oe-alliance/FFmpeg release/9.0-oe over n9.0.3.
 
-usage: build_series.py <worktree> <base commit = n9.0.3 + 13 OE-A base patches> <final ref>
+usage: build_series.py <worktree> <base commit = the tag + the OE-A base patches that stay patches of their own> <final ref>
 Commits one patch per group in GROUPS order on top of <base> in <worktree>.
 Every group takes its files as they are in <final>; the four shared files are
 split by hunk or line. The last tree is checked against <final>.
@@ -23,14 +23,14 @@ def git(*args, check=True, binary=False):
 
 # group key, file name of the patch, subject, files owned completely
 GROUPS = [
-    ("build", "build-mips-isa-and-make-races", "build: MIPS32 R5/R6 ISA check, make races of the shell redirects",
+    ("build", "build-mips-isa-and-make-races", "build: MIPS ISA checks (no MIPS64r6 check, MIPS32 R5/R6 check), make races",
      ["ffbuild/common.mak", "libswscale/x86/Makefile"]),
     ("io", "avformat-http-tls-options-for-nested-requests",
      "avformat/http, avformat/aviobuf: TLS options and low speed limit for nested requests",
      ["libavformat/http.c", "libavformat/aviobuf.c", "doc/protocols.texi"]),
     ("mov", "avformat-mov-cenc-keys", "avformat/mov: CENC keys by KID, key requests and retries",
      ["libavformat/mov.c", "libavformat/isom.h", "libavformat/avformat.c", "libavformat/internal.h"]),
-    ("mpegts", "avformat-mpegts", "avformat/mpegts, mpegtsenc: ATSC E-AC-3, stream id side data, AAC dejitter",
+    ("mpegts", "avformat-mpegts", "avformat/mpegts, mpegtsenc: ATSC E-AC-3 without probing, AAC dejitter in the muxer",
      ["libavformat/mpegts.c", "libavformat/mpegtsenc.c", "doc/muxers.texi",
       "libavformat/tests/mpegtsenc.c", "libavformat/tests/mpegts_probe.c", "tests/mpegts_stream_id.py"]),
     ("subs", "avformat-webvtt-subtitles", "avformat/webvttdec, subtitles: STYLE/REGION, X-TIMESTAMP-MAP, seek",

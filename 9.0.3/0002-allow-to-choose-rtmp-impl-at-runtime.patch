@@ -1,4 +1,4 @@
-From c58afae208b8cab22cad5d360a49e92356370e76 Mon Sep 17 00:00:00 2001
+From 0259aff0bd4909e66224bf341719def0ecf51589 Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
 Date: Wed, 4 Nov 2026 08:19:27 +0100
 Subject: [PATCH] OE-A: 0003-allow-to-choose-rtmp-impl-at-runtime

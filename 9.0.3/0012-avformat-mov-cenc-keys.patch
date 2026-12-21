@@ -1,6 +1,6 @@
-From 71948a2eab106285a464a47c9cdbe5470b88d608 Mon Sep 17 00:00:00 2001
+From 5abedbb2c0795aa8ac8855fba355035ea53e6d37 Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
-Date: Mon, 21 Dec 2026 08:41:24 +0100
+Date: Mon, 21 Dec 2026 09:12:54 +0100
 Subject: [PATCH] avformat/mov: CENC keys by KID, key requests and retries
 
 Part of the topic series over n9.0.3, cut from oe-alliance/FFmpeg
@@ -15,11 +15,11 @@ Files:
 
 Source commits (release/9.0-oe, oldest first; * = also in another patch):
   2026-11-04 64fff86e98 added debug logs for multiple decryption keys
-* 2026-11-04 29eb871ab1 decryption key extention [also 0019]
+* 2026-11-04 29eb871ab1 decryption key extention [also 0015]
   2026-11-18 7731912ca1 avformat/mov: request the key of a KID that has none (decryption_key_url)
-* 2026-11-21 e63e76e589 avformat/mov: retry a failed CENC key request instead of keeping "no key" [also 0019]
-* 2026-11-19 760626db1b avformat/hls: pssh and KEYID of CENC key tags for the key requests [also 0020, 0019]
-* 2026-11-21 b92a73fef5 avformat/dashdec, avformat/mov: do not print content keys [also 0019]
+* 2026-11-21 e63e76e589 avformat/mov: retry a failed CENC key request instead of keeping "no key" [also 0015]
+* 2026-11-19 760626db1b avformat/hls: pssh and KEYID of CENC key tags for the key requests [also 0016, 0015]
+* 2026-11-21 b92a73fef5 avformat/dashdec, avformat/mov: do not print content keys [also 0015]
 ---
  doc/demuxers.texi      |  23 ++
  libavformat/avformat.c |   1 +

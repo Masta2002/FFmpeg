@@ -1,4 +1,4 @@
-From 1fbe40c1fe52c549170c9809fa1d5f49600a914b Mon Sep 17 00:00:00 2001
+From c4c3044a065ddb62387e866aa1b5339539d00d95 Mon Sep 17 00:00:00 2001
 From: skyjet18 <57456827+skyjet18@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 15:11:56 +0100
 Subject: [PATCH] fixed tests after disabling tls verify globaly

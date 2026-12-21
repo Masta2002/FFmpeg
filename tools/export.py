@@ -11,18 +11,14 @@ import sys
 WT, TAG, SERIES, EXTRAS, OUT, VERSION, REPORT, SOURCES = sys.argv[1:9]
 BASE_NAMES = {
     "OE-A: 0001-makefile-add-demux-header": "0001-makefile-add-demux-header",
-    "OE-A: 0002-fix-mpegts": "0002-fix-mpegts",
-    "OE-A: 0003-allow-to-choose-rtmp-impl-at-runtime": "0003-allow-to-choose-rtmp-impl-at-runtime",
-    "OE-A: 0004-hls-replace-key-uri": "0004-hls-replace-key-uri",
-    "OE-A: 0005-mips64-cpu-detection": "0005-mips64-cpu-detection",
-    "OE-A: 0006-optimize-aac": "0006-optimize-aac",
-    "OE-A: 0007-increase-buffer-size": "0007-increase-buffer-size",
-    "OE-A: 0008-recheck-discard-flags": "0008-recheck-discard-flags",
-    "OE-A: 0009-ffmpeg-fix-edit-list-parsing": "0009-ffmpeg-fix-edit-list-parsing",
-    "OE-A: 0011-rtsp": "0010-rtsp",
-    "OE-A: 0012-dxva2": "0011-dxva2",
-    "OE-A: 0013-add-av_stream_get_first_dts-for-chromium": "0012-add-av_stream_get_first_dts-for-chromium",
-    "OE-A: ffmpeg_ac4": "0013-ac4-decoder",
+    "OE-A: 0003-allow-to-choose-rtmp-impl-at-runtime": "0002-allow-to-choose-rtmp-impl-at-runtime",
+    "OE-A: 0006-optimize-aac": "0003-optimize-aac",
+    "OE-A: 0007-increase-buffer-size": "0004-increase-buffer-size",
+    "OE-A: 0009-ffmpeg-fix-edit-list-parsing": "0005-ffmpeg-fix-edit-list-parsing",
+    "OE-A: 0011-rtsp": "0006-rtsp",
+    "OE-A: 0012-dxva2": "0007-dxva2",
+    "OE-A: 0013-add-av_stream_get_first_dts-for-chromium": "0008-add-av_stream_get_first_dts-for-chromium",
+    "OE-A: ffmpeg_ac4": "0009-ac4-decoder",
 }
 
 

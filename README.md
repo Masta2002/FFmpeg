@@ -24,59 +24,74 @@ tools/build_series.py ...       the scripts that cut the series (see below)
 ## 9.0.3
 
 Cut from `oe-alliance/FFmpeg` `release/9.0-oe` 59f2103b07 over `n9.0.3`
-(a700dd0ffd). Checked with `tools/check_series.sh`: the 22 patches on n9.0.3
+(a700dd0ffd). Checked with `tools/check_series.sh`: the 18 patches on n9.0.3
 give a tree identical with release/9.0-oe; with the two extras, identical with
 skyjet18/FFmpeg `release/9.0-patched` 20e3d6f7a2 except the two make race
-fixes of 0014, which only OE-A has.
+fixes of 0010, which only OE-A has.
 
-As commits: branch `archive/9.0.3-linear` (0823c24b29, the series) and
-`archive/9.0.3-skyjet-extras` (1fbe40c1fe, series + extras).
+As commits: branch `archive/9.0.3-linear` (8dee7d4fa4, the series) and
+`archive/9.0.3-skyjet-extras` (c4c3044a06, series + extras).
 
 | Patch | Files | + / − | Source commits | Content |
 |---|---:|---:|---:|---|
-| 0001-makefile-add-demux-header | 1 | 1 / 0 | OE-A | install demux.h |
-| 0002-fix-mpegts | 1 | 2 / 0 | OE-A | |
-| 0003-allow-to-choose-rtmp-impl-at-runtime | 4 | 34 / 36 | OE-A | |
-| 0004-hls-replace-key-uri | 1 | 15 / 1 | OE-A | extended in 0020 |
-| 0005-mips64-cpu-detection | 1 | 0 / 7 | OE-A | |
-| 0006-optimize-aac | 2 | 2 / 2 | OE-A | |
-| 0007-increase-buffer-size | 1 | 4 / 5 | OE-A | larger IO buffer |
-| 0008-recheck-discard-flags | 1 | 4 / 2 | OE-A | restriction lifted again in 0020 (b8eb055885) |
-| 0009-ffmpeg-fix-edit-list-parsing | 1 | 2 / 0 | OE-A | |
-| 0010-rtsp | 1 | 24 / 2 | OE-A (was 0011) | |
-| 0011-dxva2 | 7 | 24 / 7 | OE-A (was 0012) | |
-| 0012-add-av_stream_get_first_dts-for-chromium | 2 | 11 / 0 | OE-A (was 0013) | |
-| 0013-ac4-decoder | 10 | 8516 / 12 | OE-A (ffmpeg_ac4.patch) | AC-4 decoder, not in upstream FFmpeg |
-| 0014-build-mips-isa-and-make-races | 3 | 9 / 3 | 3 | MIPS32 R5/R6 check; make race fixes |
-| 0015-avformat-http-tls-options-for-nested-requests | 3 | 83 / 2 | 3 | tls_verify, ca/cert/key files and low_speed_limit reach segment requests |
-| 0016-avformat-mov-cenc-keys | 5 | 493 / 14 | 6 | CENC keys per KID, key URL requests, retries, keys not logged |
-| 0017-avformat-mpegts | 9 | 784 / 3 | 3 | ATSC E-AC-3 without probing, stream id side data, optional AAC dejitter in the muxer |
-| 0018-avformat-webvtt-subtitles | 2 | 80 / 5 | 4 | WebVTT STYLE/REGION, X-TIMESTAMP-MAP, fake last cue, subtitle search after seek |
-| 0019-avformat-dashdec | 7 | 3391 / 162 | 42 | live windows, seeks, several Periods, CENC keys from the MPD, subtitles, byte ranges |
-| 0020-avformat-hls | 15 | 3906 / 149 | 37 | EXT-X-DISCONTINUITY, EVENT playlists, rendition switching, CENC, keys, subtitles on demand, SSAI |
-| 0021-avcodec-ac4dec-robustness | 2 | 364 / 42 | 13 | fuzzing/robustness fixes for 0013 |
-| 0022-fftools-stream-selection | 19 | 451 / 4 | 4 | stream specifiers by codec, resolution and bandwidth map selectors |
+| 0001-makefile-add-demux-header | 1 | 1 / 0 | OE-A 0001 | install demux.h |
+| 0002-allow-to-choose-rtmp-impl-at-runtime | 4 | 34 / 36 | OE-A 0003 | |
+| 0003-optimize-aac | 2 | 2 / 2 | OE-A 0006 | |
+| 0004-increase-buffer-size | 1 | 4 / 5 | OE-A 0007 | IO buffer 32 KiB -> 256 KiB |
+| 0005-ffmpeg-fix-edit-list-parsing | 1 | 2 / 0 | OE-A 0009 | comments out a trace log line in mov.c |
+| 0006-rtsp | 1 | 24 / 2 | OE-A 0011 | |
+| 0007-dxva2 | 7 | 24 / 7 | OE-A 0012 | |
+| 0008-add-av_stream_get_first_dts-for-chromium | 2 | 11 / 0 | OE-A 0013 | |
+| 0009-ac4-decoder | 10 | 8516 / 12 | OE-A ffmpeg_ac4.patch | AC-4 decoder, not in upstream FFmpeg |
+| 0010-build-mips-isa-and-make-races | 3 | 5 / 6 | 4 (with OE-A 0005) | no MIPS64r6 ISA check, MIPS32 R5/R6 check; make race fixes |
+| 0011-avformat-http-tls-options-for-nested-requests | 3 | 83 / 2 | 3 | tls_verify, ca/cert/key files and low_speed_limit reach segment requests |
+| 0012-avformat-mov-cenc-keys | 5 | 493 / 14 | 6 | CENC keys per KID, key URL requests, retries, keys not logged |
+| 0013-avformat-mpegts | 8 | 784 / 1 | 4 (with OE-A 0002) | ATSC E-AC-3 without probing, optional AAC dejitter in the muxer |
+| 0014-avformat-webvtt-subtitles | 2 | 80 / 5 | 4 | WebVTT STYLE/REGION, X-TIMESTAMP-MAP, fake last cue, subtitle search after seek |
+| 0015-avformat-dashdec | 7 | 3391 / 162 | 42 | live windows, seeks, several Periods, CENC keys from the MPD, subtitles, byte ranges |
+| 0016-avformat-hls | 15 | 3911 / 138 | 39 (with OE-A 0004, 0008) | EXT-X-DISCONTINUITY, EVENT playlists, rendition switching, key URI replacement, CENC, keys, subtitles on demand, SSAI |
+| 0017-avcodec-ac4dec-robustness | 2 | 364 / 42 | 13 | robustness fixes for 0009 |
+| 0018-fftools-stream-selection | 19 | 451 / 4 | 4 | stream specifiers by codec, resolution and bandwidth map selectors |
 | extra-skyjet/0001-disable-tls-verification-by-default | 1 | | skyjet 435a816081 | **changes a default**: no TLS certificate check |
 | extra-skyjet/0002-fixed-tests-after-disabling-tls-verify-globaly | 1 | | skyjet 20e3d6f7a2 | tests for 0001 |
 
-Each topic patch (0014-0022) lists its source commits in its message. A
-commit that touched files of several topics (CENC keys, tests) is listed in
-each of them, marked with `*`.
+### The OE-A recipe patches
+
+0001-0009 are the OE-A recipe patches that stand on their own, in their old
+order (the old number is in the table). Four others went into the topics:
+
+- OE-A 0002-fix-mpegts commented out the MPEG-TS stream id side data;
+  76480da69e exports it again. Both cancel out: they are in no patch
+  (listed in 0013 for the record).
+- OE-A 0004-hls-replace-key-uri is part of 0016, which extends these options.
+- OE-A 0005-mips64-cpu-detection removed the MIPS64 and MIPS32 ISA checks;
+  db7e9f8d74 brought the MIPS32 part back. 0010 has what remains: no MIPS64r6
+  check.
+- OE-A 0008-recheck-discard-flags limited the discard flag check to the first
+  packet; b8eb055885 restores the upstream check and adds a reset of a
+  playlist that is switched in. 0016 has only the reset.
+
+### Topics
+
+Each topic patch (0010-0018) lists its source commits in its message, with a
+note where one is cancelled or partly taken back. A commit that touched files
+of several topics (CENC keys, tests) is listed in each of them, marked with
+`*`.
 
 The topics are cut by file: a patch takes the state its files have in
 release/9.0-oe. Only `configure`, `doc/demuxers.texi`, `libavformat/Makefile`
 and `tests/fate/libavformat.mak` are shared; they are split by hunk (texi
 section) or line. A patch may use something an earlier patch of the series
-adds, so apply the series in order; the tests of 0019/0020 also cover CENC of
-0016.
+adds, so apply the series in order; the tests of 0015/0016 also cover CENC of
+0012.
 
 ### Known changes of default behaviour
 
 Not a complete review; what is known:
 
-- 0007: larger default IO buffer.
-- 0019: DASH timestamps start at 0 (exteplayer3 relies on it).
-- 0020: discontinuity handling only for playlists with `#EXT-X-DISCONTINUITY`;
+- 0004: larger default IO buffer.
+- 0015: DASH timestamps start at 0 (exteplayer3 relies on it).
+- 0016: discontinuity handling only for playlists with `#EXT-X-DISCONTINUITY`;
   playlists without the tag were shown to give the same packets as stock.
 - extra-skyjet 0001: TLS certificate verification off by default.
 
@@ -103,10 +118,10 @@ b92a73fef5 (keys not logged), 91748d10cb, a84e0ef2bb, c451bd8599 (hls),
 
 ### Dry run on n9.1
 
-`tools/check_series.sh <repo> 9.0.3 n9.1 --keep-going` (2026-12-21): 16 of
-the 22 patches apply as they are (0001-0013, 0018, 0021, 0022). Not applying:
-0014 (the make race fix is upstream in 9.1 as 9579983197), 0015, 0016, 0017,
-0019, 0020.
+`tools/check_series.sh <repo> 9.0.3 n9.1 --keep-going` (2026-12-21): 12 of
+the 18 patches apply as they are (0001-0009, 0014, 0017, 0018). Not applying:
+0010 (the make race fix is upstream in 9.1 as 9579983197), 0011, 0012, 0013,
+0015, 0016.
 
 ## Moving to the next FFmpeg release
 
@@ -125,13 +140,15 @@ the 22 patches apply as they are (0001-0013, 0018, 0021, 0022). Not applying:
 ## How the 9.0.3 series was cut
 
 ```
-# worktree on n9.0.3 + the 13 OE-A base commits of release/9.0-oe (cherry-picked)
+# worktree on n9.0.3 + the OE-A recipe commits of release/9.0-oe that stay
+# patches of their own (cherry-picked, see BASE_NAMES in export.py)
 python tools/build_series.py <worktree> <base commit> oe-alliance/release/9.0-oe > report.json
-python tools/sources.py <worktree> oe-alliance/release/9.0-oe report.json sources.json
-python tools/reword.py <worktree> <base commit> oe-alliance/release/9.0-oe report.json sources.json
+python tools/sources.py <worktree> n9.0.3 <base commit> oe-alliance/release/9.0-oe report.json sources.json
+python tools/reword.py <worktree> n9.0.3 <base commit> oe-alliance/release/9.0-oe report.json sources.json
 python tools/export.py <worktree> n9.0.3 <series branch> <extras branch> <archive dir> 9.0.3 report_final.json sources.json
 ```
 
 The file to topic assignment is in `GROUPS` of `build_series.py`;
 `build_series.py` stops when a changed file has no topic and checks that the
-last patch gives the tree of the source branch.
+last patch gives the tree of the source branch. The notes on cancelled
+commits are in `NOTES` of `sources.py`.

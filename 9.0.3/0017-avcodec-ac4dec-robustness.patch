@@ -1,6 +1,6 @@
-From 6778ba9a38fb9d947de37bd6c76b30134de148f9 Mon Sep 17 00:00:00 2001
+From d65726e7a5b2b46070cefbac1b3927d620305238 Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
-Date: Mon, 21 Dec 2026 08:41:25 +0100
+Date: Mon, 21 Dec 2026 09:12:54 +0100
 Subject: [PATCH] avcodec/ac4dec: robustness fixes for the OE-A AC-4 decoder
 
 Part of the topic series over n9.0.3, cut from oe-alliance/FFmpeg

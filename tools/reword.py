@@ -1,14 +1,13 @@
 """Rewrite the messages of the group commits of build_series.py (same trees).
 
-usage: reword.py <worktree> <base> <final ref> <report.json> <sources.json>
+usage: reword.py <worktree> <tag> <base> <final ref> <report.json> <sources.json>
 Moves the current branch to the reworded commits.
 """
 import json
 import subprocess
 import sys
 
-WT, BASE, FINAL, REPORT, SOURCES = sys.argv[1:6]
-FIRST = 14  # number of the first group patch, after the 13 OE-A base patches
+WT, TAG, BASE, FINAL, REPORT, SOURCES = sys.argv[1:7]
 
 
 def git(*a, inp=None):
@@ -18,6 +17,7 @@ def git(*a, inp=None):
     return r.stdout.decode("utf-8").strip()
 
 
+FIRST = int(git("rev-list", "--count", "%s..%s" % (TAG, BASE))) + 1  # after the OE-A base patches
 report = json.loads(open(REPORT, encoding="utf-8").read().split("\nDIFF TO FINAL")[0])
 sources = json.load(open(SOURCES, encoding="utf-8"))
 final_sha = git("rev-parse", "--short=10", FINAL)
@@ -35,7 +35,8 @@ for g in report:
         others = [k for k in e["groups"] if k != g["key"]]
         mark = "*" if others else " "
         extra = " [also %s]" % ", ".join("%04d" % num[k] for k in others) if others else ""
-        lines.append("%s %s %s %s%s" % (mark, e["date"], e["hash"], e["subject"], extra))
+        note = " (%s)" % e["note"] if e.get("note") else ""
+        lines.append("%s %s %s %s%s%s" % (mark, e["date"], e["hash"], e["subject"], note, extra))
     msg = "\n".join(lines) + "\n"
     tree = git("rev-parse", g["commit"] + "^{tree}")
     parent = git("commit-tree", tree, "-p", parent, "-F", "-", inp=msg)

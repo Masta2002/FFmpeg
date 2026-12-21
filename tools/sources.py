@@ -1,13 +1,26 @@
-"""Map the source commits of release/9.0-oe (over n9.0.3, without the 13 OE-A
-base patches) to the groups of build_series.py; writes sources.json.
+"""Map the source commits of the source branch (over the FFmpeg tag) to the
+groups of build_series.py; writes sources.json. The OE-A base patches that
+stay patches of their own (the commits of <tag>..<base>) are left out.
 
-usage: sources.py <repo> <final ref> <report.json of build_series.py> <out.json>
+usage: sources.py <repo> <tag> <base> <final ref> <report.json of build_series.py> <out.json>
 """
 import json
 import subprocess
 import sys
 
-REPO, FINAL, REPORT, OUT = sys.argv[1:5]
+REPO, TAG, BASE, FINAL, REPORT, OUT = sys.argv[1:7]
+
+# commits whose change a later commit takes back, or that a topic patch takes in
+NOTES = {
+    "OE-A: 0002-fix-mpegts": "OE-A 0002, undone by 76480da69e: in no patch",
+    "avformat/mpegts: export the stream id side data again": "undoes OE-A 0002: in no patch",
+    "OE-A: 0004-hls-replace-key-uri": "OE-A 0004",
+    "OE-A: 0005-mips64-cpu-detection": "OE-A 0005, its MIPS32 part is back with db7e9f8d74",
+    "OE-A: 0008-recheck-discard-flags": "OE-A 0008, undone by b8eb055885",
+}
+NOTE_PREFIX = {
+    "avformat/hls: recheck the discard flags during playback": "undoes OE-A 0008, keeps the playlist reset",
+}
 
 
 def git(*a):
@@ -22,10 +35,13 @@ for g in report:
         owner.setdefault(f, []).append(g["key"])
 SHARED = {"configure", "doc/demuxers.texi", "libavformat/Makefile", "tests/fate/libavformat.mak"}
 
-commits = git("rev-list", "--reverse", "--topo-order", "--no-merges", "n9.0.3.." + FINAL).split()[13:]
+kept = set(git("log", "--format=%s", "%s..%s" % (TAG, BASE)).splitlines())
+commits = git("rev-list", "--reverse", "--topo-order", "--no-merges", "%s..%s" % (TAG, FINAL)).split()
 groups = {g["key"]: [] for g in report}
 for c in commits:
     h, author, date, subject = git("log", "-1", "--format=%h%x09%an%x09%ad%x09%s", "--date=short", c).strip().split("\t", 3)
+    if subject in kept:
+        continue
     files = git("show", "--format=", "--name-only", c).split()
     keys = []
     for f in files:
@@ -37,8 +53,9 @@ for c in commits:
     if not keys:
         s = subject.lower()
         keys = [k for k in ("mpegts", "hls", "dash") if k in s] or ["build"]
+    note = NOTES.get(subject) or next((n for p, n in NOTE_PREFIX.items() if subject.startswith(p)), "")
     entry = {"hash": h, "author": author, "date": date, "subject": subject, "groups": keys,
-             "files": [f for f in files if not f.endswith(".pyc")]}
+             "note": note, "files": [f for f in files if not f.endswith(".pyc")]}
     for k in keys:
         groups[k].append(entry)
 json.dump(groups, open(OUT, "w", encoding="utf-8"), indent=1)

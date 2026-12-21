@@ -1,6 +1,6 @@
-From 4c9ce4ef957fe4a505642bd203d5bbdadad02f88 Mon Sep 17 00:00:00 2001
+From 66aa7a86c7e492cc5c8a3d41edf4972ad3e59812 Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
-Date: Mon, 21 Dec 2026 08:41:25 +0100
+Date: Mon, 21 Dec 2026 09:12:54 +0100
 Subject: [PATCH] avformat/dashdec: live, seek, Periods, CENC and subtitle
  fixes
 
@@ -32,7 +32,7 @@ Source commits (release/9.0-oe, oldest first; * = also in another patch):
   2026-11-04 cc6d9cc012 dashdec: check borders when seeking in live mode
   2026-11-04 309d988344 dashdec: fixed splitted subtitles
   2026-11-04 073d8afd19 dashdec: fixed playback of some live streams
-* 2026-11-04 29eb871ab1 decryption key extention [also 0016]
+* 2026-11-04 29eb871ab1 decryption key extention [also 0012]
   2026-11-04 52acafdf92 ffmpeg-ext: dashdec, a SegmentTemplate with a duration is not seekable
   2026-11-04 087727e85b avformat/dashdec: explicit http options for byte range segments
   2026-11-04 fc5a145800 avformat/dashdec: common live start point and time base for all representations
@@ -43,20 +43,20 @@ Source commits (release/9.0-oe, oldest first; * = also in another patch):
   2026-11-05 3e39ca88ac avformat/dash: protect short live windows and optionally discard sparse subtitles
   2026-11-05 febf59c597 avformat/dash: delay duration-template startup behind unpublished live segments
   2026-11-05 56189ee11a avformat/dash: preserve fractional seeks and retry transient live fragment opens
-* 2026-11-05 4a8d020547 test: exercise DASH recovery and adaptive discontinuities over loopback HTTP [also 0020]
+* 2026-11-05 4a8d020547 test: exercise DASH recovery and adaptive discontinuities over loopback HTTP [also 0016]
   2026-11-15 bd93834617 avformat/dashdec: a seek reads a representation again that was read to its end
   2026-11-15 1cf136ed70 avformat/dashdec: a segment past the end of a duration template ends its representation only
   2026-11-15 b80ac4d5b7 avformat/dashdec: a live SegmentTemplate with a duration reads complete segments only
   2026-11-15 474c933f90 avformat/dashdec: a live presentation that turns static is read to its end
   2026-11-15 5e735b5292 avformat/dashdec: the fake last subtitle only at the end of a segmented representation
   2026-11-17 0ecaf2caf0 avformat/dashdec: url_add_query and inherit_manifest_query for tokens on segment urls
-* 2026-11-18 e60e4fc196 avformat/dashdec, avformat/hls: cenc_decryption_key_url for the segment demuxers [also 0020]
+* 2026-11-18 e60e4fc196 avformat/dashdec, avformat/hls: cenc_decryption_key_url for the segment demuxers [also 0016]
   2026-11-18 544044f9b7 tests/dash_http.py: CENC key requests for DASH, HLS and MP4
-* 2026-11-21 e63e76e589 avformat/mov: retry a failed CENC key request instead of keeping "no key" [also 0016]
-* 2026-11-19 760626db1b avformat/hls: pssh and KEYID of CENC key tags for the key requests [also 0020, 0016]
-* 2026-11-21 581a34f1c3 avformat/hls: CENC key tags of a BYTERANGE part that continues the request [also 0020]
-* 2026-11-21 b92a73fef5 avformat/dashdec, avformat/mov: do not print content keys [also 0016]
-* 2026-11-26 0c72c9c14d dashdec+hls: take cenc_decryption_key_url from the manifest/playlist [also 0022, 0020]
+* 2026-11-21 e63e76e589 avformat/mov: retry a failed CENC key request instead of keeping "no key" [also 0012]
+* 2026-11-19 760626db1b avformat/hls: pssh and KEYID of CENC key tags for the key requests [also 0016, 0012]
+* 2026-11-21 581a34f1c3 avformat/hls: CENC key tags of a BYTERANGE part that continues the request [also 0016]
+* 2026-11-21 b92a73fef5 avformat/dashdec, avformat/mov: do not print content keys [also 0012]
+* 2026-11-26 0c72c9c14d dashdec+hls: take cenc_decryption_key_url from the manifest/playlist [also 0018, 0016]
   2026-11-26 95f305c8b1 avformat/dashdec: forward default KID to mov parser
   2026-12-05 dda84b59fa avformat/dashdec: manifests with several Periods
 ---

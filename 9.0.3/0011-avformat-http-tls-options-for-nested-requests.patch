@@ -1,6 +1,6 @@
-From 8bdd933c98a6982c880204eedec1a5bdbca1cc8a Mon Sep 17 00:00:00 2001
+From c8b1ccec3f32f55b4f84faf9c209799f4c39296d Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
-Date: Mon, 21 Dec 2026 08:41:24 +0100
+Date: Mon, 21 Dec 2026 09:12:53 +0100
 Subject: [PATCH] avformat/http, avformat/aviobuf: TLS options and low speed
  limit for nested requests
 
@@ -14,8 +14,8 @@ Files:
 
 Source commits (release/9.0-oe, oldest first; * = also in another patch):
   2026-11-04 6e8d4987cc avformat: pass tls_verify on to the connections of HLS and DASH segments
-* 2026-11-17 6112025949 avformat/aviobuf: copy ca_file, cert_file and key_file to nested requests [also 0020]
-* 2026-11-17 6323d88086 avformat/http: low_speed_limit and low_speed_time end a read from a server that trickles [also 0020]
+* 2026-11-17 6112025949 avformat/aviobuf: copy ca_file, cert_file and key_file to nested requests [also 0016]
+* 2026-11-17 6323d88086 avformat/http: low_speed_limit and low_speed_time end a read from a server that trickles [also 0016]
 ---
  doc/protocols.texi    | 12 ++++++++
  libavformat/aviobuf.c |  4 ++-

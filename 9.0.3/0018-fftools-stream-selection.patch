@@ -1,6 +1,6 @@
-From 0823c24b29f20beddde54b0251b9af2322282ea9 Mon Sep 17 00:00:00 2001
+From 8dee7d4fa440ea49f4437024fb88574551efeb0b Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
-Date: Mon, 21 Dec 2026 08:41:25 +0100
+Date: Mon, 21 Dec 2026 09:12:54 +0100
 Subject: [PATCH] fftools/ffmpeg: stream specifiers by codec, resolution and
  bandwidth selectors
 
@@ -30,7 +30,7 @@ Files:
 
 Source commits (release/9.0-oe, oldest first; * = also in another patch):
   2026-11-09 83cbfd0c59 fftools/ffmpeg: stream specifiers can select streams by codec
-* 2026-11-26 0c72c9c14d dashdec+hls: take cenc_decryption_key_url from the manifest/playlist [also 0019, 0020]
+* 2026-11-26 0c72c9c14d dashdec+hls: take cenc_decryption_key_url from the manifest/playlist [also 0015, 0016]
   2026-12-08 6fbd3f191b bump API level to mark support for multiperiod DASH manifests
   2026-12-09 9d9d7964f1 fftools/ffmpeg: add video resolution and bandwidth map selectors
 ---

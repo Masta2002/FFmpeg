@@ -1,4 +1,4 @@
-From f1488504aa4692793f4691e023eafa092d21cf64 Mon Sep 17 00:00:00 2001
+From 58ad7638504bd261e0301b9a9a1b078c163ed1c3 Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
 Date: Wed, 4 Nov 2026 08:19:29 +0100
 Subject: [PATCH] OE-A: 0013-add-av_stream_get_first_dts-for-chromium

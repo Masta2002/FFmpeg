@@ -1,8 +1,8 @@
-From 20aa31993ee402f99b7e8e90f642390e66243f72 Mon Sep 17 00:00:00 2001
+From 3f9335abd4dbee84cc0253fb0b392581bcf29925 Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
-Date: Mon, 21 Dec 2026 08:41:24 +0100
-Subject: [PATCH] avformat/mpegts, mpegtsenc: ATSC E-AC-3, stream id side data,
- AAC dejitter
+Date: Mon, 21 Dec 2026 09:12:54 +0100
+Subject: [PATCH] avformat/mpegts, mpegtsenc: ATSC E-AC-3 without probing, AAC
+ dejitter in the muxer
 
 Part of the topic series over n9.0.3, cut from oe-alliance/FFmpeg
 release/9.0-oe 59f2103b07: this patch takes the state of its files there.
@@ -11,7 +11,6 @@ Files:
   configure
   doc/muxers.texi
   libavformat/Makefile
-  libavformat/mpegts.c
   libavformat/mpegtsenc.c
   libavformat/tests/mpegts_probe.c
   libavformat/tests/mpegtsenc.c
@@ -19,20 +18,20 @@ Files:
   tests/mpegts_stream_id.py
 
 Source commits (release/9.0-oe, oldest first; * = also in another patch):
+  2026-11-04 f9a63ccb21 OE-A: 0002-fix-mpegts (OE-A 0002, undone by 76480da69e: in no patch)
   2026-11-05 2e9d9ebe90 mpegts: add optional aac dejitter to mpeg ts muxer
   2026-11-05 fdcfcd8ab4 avformat/mpegts: recognize ATSC E-AC-3 without bitstream probing
-  2026-11-21 76480da69e avformat/mpegts: export the stream id side data again
+  2026-11-21 76480da69e avformat/mpegts: export the stream id side data again (undoes OE-A 0002: in no patch)
 ---
  configure                        |   2 +-
  doc/muxers.texi                  |  16 ++
  libavformat/Makefile             |   2 +
- libavformat/mpegts.c             |   2 -
  libavformat/mpegtsenc.c          | 136 +++++++++++
  libavformat/tests/mpegts_probe.c | 116 +++++++++
  libavformat/tests/mpegtsenc.c    | 392 +++++++++++++++++++++++++++++++
  tests/fate/libavformat.mak       |  10 +
  tests/mpegts_stream_id.py        | 111 +++++++++
- 9 files changed, 784 insertions(+), 3 deletions(-)
+ 8 files changed, 784 insertions(+), 1 deletion(-)
  create mode 100644 libavformat/tests/mpegts_probe.c
  create mode 100644 libavformat/tests/mpegtsenc.c
  create mode 100644 tests/mpegts_stream_id.py
@@ -90,23 +89,6 @@ index dc7175b41874f800d3b5ad6b44c3a2d8686ddfd1..f2e8695c512223fb7e2440a373e4bfa5
  TESTPROGS-$(CONFIG_NETWORK)              += noproxy
  TESTPROGS-$(CONFIG_SRTP)                 += srtp
  TESTPROGS-$(CONFIG_IMF_DEMUXER)          += imf
-diff --git a/libavformat/mpegts.c b/libavformat/mpegts.c
-index b2c40c4b7ad359f7e7720020ac0d2e516abb62ee..c7988eedcc4f851a95c83a1b818f31e7b866e2a6 100644
---- a/libavformat/mpegts.c
-+++ b/libavformat/mpegts.c
-@@ -1149,12 +1149,10 @@ static int new_pes_packet(PESContext *pes, AVPacket *pkt)
-     pes->buffer = NULL;
-     reset_pes_packet_state(pes);
- 
--    /*
-     sd = av_packet_new_side_data(pkt, AV_PKT_DATA_MPEGTS_STREAM_ID, 1);
-     if (!sd)
-         return AVERROR(ENOMEM);
-     *sd = pes->stream_id;
--    */
- 
-     if (pes->st->codecpar->codec_id == AV_CODEC_ID_TIMED_ID3) {
-         int ret = timed_id3_update_metadata(pes->st, pkt);
 diff --git a/libavformat/mpegtsenc.c b/libavformat/mpegtsenc.c
 index 08d7996d0874c603e7ebeee1db745a4a6200de20..2aa86c9862b7b810fea56c7ecc21081780890b43 100644
 --- a/libavformat/mpegtsenc.c

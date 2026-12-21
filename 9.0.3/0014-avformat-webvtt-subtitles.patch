@@ -1,6 +1,6 @@
-From aecb87df9c8140f1e0dd98b1ea82c020bfe6001e Mon Sep 17 00:00:00 2001
+From 112518ec03080de3407365c343d45182e59b5341 Mon Sep 17 00:00:00 2001
 From: Masta2002 <Masta2002@gmx.net>
-Date: Mon, 21 Dec 2026 08:41:24 +0100
+Date: Mon, 21 Dec 2026 09:12:54 +0100
 Subject: [PATCH] avformat/webvttdec, subtitles: STYLE/REGION, X-TIMESTAMP-MAP,
  seek
 
