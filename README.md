@@ -18,8 +18,49 @@ from. The series gives exactly the tree of the branch it was cut from.
 <version>/NNNN-*.patch          git format-patch files (apply with git am)
 <version>/extra-skyjet/*.patch  changes of skyjet18/FFmpeg that OE-A does not have
 tools/check_series.sh           apply a series on a tag, compare with a branch
-tools/build_series.py ...       the scripts that cut the series (see below)
+tools/export_series.sh          write the commits of a ported series as a new version
+tools/ffmpeg-fate.yml           GitHub workflow: FATE and the tests of the series
+tools/build_series.py ...       the scripts that cut the 9.0.3 series (see below)
 ```
+
+## 9.1
+
+The current series, ported from 9.0.3. Its base is `release/9.1` of FFmpeg at
+e31618adba (55 commits after `n9.1`), where skyjet18/FFmpeg
+`release/9.1-patched` starts. Checked with `tools/check_series.sh`: the 18
+patches and the three extras give a tree identical with that branch
+(1faf97022d), the FFmpeg of the exteplayer3 191 packages. FATE: 6078 of 6079
+tests pass, only `source` fails (licence header of the AC-4 decoder). The
+tests of the series pass.
+
+As commits: branch `archive/9.1-linear` (2bd279a0c3, the series) and
+`archive/9.1-skyjet-extras` (591d5f41cc, series + extras).
+
+The patches are those of 9.0.3 (table below). These changed; the message of
+each says how it was ported:
+
+| Patch | What changed for 9.1 |
+|---|---|
+| 0006-rtsp | context only |
+| 0010-build-mips-isa | the make race fixes are upstream (9579983197), only the removal of the MIPS64r6 check is left |
+| 0011-avformat-http-tls-options-for-nested-requests | `http_buf_read()` was reworked upstream; `prefer_libcurl` stays in the options of nested requests |
+| 0012-avformat-mov-cenc-keys | context only |
+| 0013-avformat-mpegts | context only (movenc is an API test in 9.1) |
+| 0015-avformat-dashdec | carries three commits of 9.0.3 that 9.1 does not have (910cf68ba2, 5687240bc0, a8b3aaa42f) |
+| 0016-avformat-hls | has the 16 hls.c commits of 9.1 that 9.0.3 lacks; four are not taken or limited, so live playlists behave as with 9.0 |
+| extra-skyjet/0003-avformat-mov-resolve-sample-kids-from-seig-groups | new: skyjet 27fc5cc0df, key ids from the sample groups of a fragmented MP4 |
+
+Extra 0003 is a fix that OE-A `release/9.0-oe` does not have yet. 0001 and
+0002 are a choice of skyjet18/FFmpeg.
+
+### Dry run on newer FFmpeg (2026-12-25)
+
+- `release/9.1` 6e8d120833 (4 commits newer): all 21 patches apply.
+- `n9.1` itself: 0011 does not apply, it needs 19aaa5e6f0, which came after
+  the tag.
+- `master` cc6e4b4d1c: 10 of 21 apply. Not applying: 0002, 0003, 0005,
+  0011-0016 and the extras 0002 and 0003. A later one can fail only because it
+  builds on an earlier one.
 
 ## 9.0.3
 
@@ -133,9 +174,12 @@ the 18 patches apply as they are (0001-0009, 0014, 0017, 0018). Not applying:
    `git am --continue`.
 3. Build, run FATE and the tests of the series (`tests/hls_http.py`,
    `tests/dash_http.py`, `tests/ac4dec.py`, `make fate-hls-* fate-dash-*`).
-4. Export the new series into `<new version>/` (`git format-patch -N
-   --full-index` per commit, file names as here) with a new `series` file,
-   and note here what changed.
+   `tools/ffmpeg-fate.yml` does this on GitHub: copy it to
+   `.github/workflows/` of a repository that runs Actions, set the branch and
+   the reference commit in it and push to a branch `ci/...`.
+4. Export the new series with `tools/export_series.sh <repo> <base> <branch>
+   <old version> <new version>`, run `tools/check_series.sh` on it, push the
+   branch as `archive/<version>-linear` and note here what changed.
 
 ## How the 9.0.3 series was cut
 

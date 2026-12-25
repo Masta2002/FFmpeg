@@ -1,0 +1,124 @@
+# FATE and the companion tests of the patched FFmpeg (Masta2002/FFmpeg
+# release/9.1-patched); the plain upstream tag of the same release runs
+# alongside as the reference.
+name: FATE
+
+on:
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fate:
+    name: FATE ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: patched
+            upstream: ''
+          - name: upstream release/9.1
+            upstream: e31618adba855f74c5b838f156cfddf3b76d10f9
+    env:
+      SAMPLES: /home/runner/fate-suite
+      # as in the host tests of exteplayer3, plus the encoders FATE needs
+      CONFIGURE: --disable-autodetect --disable-doc --enable-libxml2 --enable-zlib --enable-openssl
+    steps:
+    - name: Check out the patched tree
+      if: matrix.upstream == ''
+      uses: actions/checkout@v4
+      with:
+        repository: Masta2002/FFmpeg
+        ref: release/9.1-patched
+        fetch-depth: 1
+    - name: Check out ${{ matrix.upstream }}
+      if: matrix.upstream != ''
+      uses: actions/checkout@v4
+      with:
+        repository: FFmpeg/FFmpeg
+        ref: ${{ matrix.upstream }}
+        fetch-depth: 1
+
+    - name: Install packages
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q build-essential pkg-config nasm libxml2-dev zlib1g-dev libssl-dev rsync
+
+    - name: FATE samples from the cache
+      uses: actions/cache@v4
+      with:
+        path: /home/runner/fate-suite
+        key: fate-suite-${{ github.run_id }}
+        restore-keys: fate-suite-
+
+    - name: Build
+      run: |
+        ./configure $CONFIGURE --samples="$SAMPLES"
+        make -j$(nproc)
+
+    - name: Sync the FATE samples
+      run: |
+        mkdir -p "$SAMPLES"
+        for i in 1 2 3; do make fate-rsync && break; sleep 30; done
+        du -sh "$SAMPLES"
+
+    - name: FATE
+      run: |
+        set +e
+        make -k -j$(nproc) fate > fate.log 2>&1
+        echo "make fate exit $?"
+        set -e
+        tail -5 fate.log
+        : > failed.txt
+        for f in tests/data/fate/*.rep; do
+          st=$(cut -d: -f2 "$f")
+          [ "$st" = 0 ] || basename "$f" .rep >> failed.txt
+        done
+        echo "tests: $(ls tests/data/fate/*.rep | wc -l), failed: $(wc -l < failed.txt)"
+        {
+          echo "### FATE ${{ matrix.name }}"
+          echo "tests: $(ls tests/data/fate/*.rep | wc -l), failed: $(wc -l < failed.txt)"
+          sed 's/^/- /' failed.txt
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Companion tests
+      if: ${{ !cancelled() && matrix.upstream == '' }}
+      run: |
+        make -j$(nproc) libavformat/tests/hls_http libavformat/tests/dash_http libavformat/tests/hls_subtitle
+        rc=0
+        run() {
+          name=$1; shift
+          if timeout 1200 "$@" > "companion-$name.log" 2>&1; then r=ok; else r="FAIL ($?)"; rc=1; fi
+          echo "$name: $r"; echo "- $name: $r" >> "$GITHUB_STEP_SUMMARY"
+          tail -3 "companion-$name.log"
+        }
+        echo "### Companion tests" >> "$GITHUB_STEP_SUMMARY"
+        run hls_http python3 tests/hls_http.py --ffmpeg "$PWD/ffmpeg" --driver "$PWD"/libavformat/tests/hls_http
+        run hls_http-realtime python3 tests/hls_http.py --ffmpeg "$PWD/ffmpeg" --driver "$PWD"/libavformat/tests/hls_http --realtime
+        run dash_http python3 tests/dash_http.py --ffmpeg "$PWD/ffmpeg" --driver "$PWD"/libavformat/tests/dash_http
+        run hls_subtitle python3 tests/hls_subtitle.py --ffmpeg "$PWD/ffmpeg" --driver "$PWD"/libavformat/tests/hls_subtitle
+        run mpegts_stream_id python3 tests/mpegts_stream_id.py --ffmpeg "$PWD/ffmpeg" --ffprobe "$PWD/ffprobe"
+        run ac4dec python3 tests/ac4dec.py --ffmpeg "$PWD/ffmpeg"
+        exit $rc
+
+    - name: Keep the logs
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: logs-${{ matrix.upstream && 'upstream' || 'patched' }}
+        path: |
+          fate.log
+          failed.txt
+          config.log
+          companion-*.log
+          tests/data/fate/*.err
+        if-no-files-found: ignore
+        retention-days: 14

@@ -1,0 +1,22 @@
+From 35862106f01fbae7bc973fa4f36cddb801e7d9cf Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Wed, 4 Nov 2026 08:19:26 +0100
+Subject: [PATCH] OE-A: 0001-makefile-add-demux-header
+
+(cherry picked from commit 4e8310a49b50ba32aae8402b946e0da499e17043)
+---
+ libavformat/Makefile | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/libavformat/Makefile b/libavformat/Makefile
+index 6c3fa879e7111428cdd229df3f185656904eea81..d21dbc20726098c5d1ec868d8957addc2f7dc8b8 100644
+--- a/libavformat/Makefile
++++ b/libavformat/Makefile
+@@ -5,6 +5,7 @@ HEADERS = avformat.h                                                    \
+           avio.h                                                        \
+           version.h                                                     \
+           version_major.h                                               \
++          demux.h                                                       \
+ 
+ OBJS = allformats.o         \
+        av1.o                \

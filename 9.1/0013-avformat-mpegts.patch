@@ -1,0 +1,945 @@
+From 605cd2312da021f7ea52df39691027964ed6e219 Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Mon, 21 Dec 2026 09:12:54 +0100
+Subject: [PATCH] avformat/mpegts, mpegtsenc: ATSC E-AC-3 without probing, AAC
+ dejitter in the muxer
+
+Port to n9.1: movenc is an API test tool in 9.1 (a1d860a00d), its
+TESTPROGS line is gone.
+
+Part of the topic series over n9.0.3, cut from oe-alliance/FFmpeg
+release/9.0-oe 59f2103b07: this patch takes the state of its files there.
+
+Files:
+  configure
+  doc/muxers.texi
+  libavformat/Makefile
+  libavformat/mpegtsenc.c
+  libavformat/tests/mpegts_probe.c
+  libavformat/tests/mpegtsenc.c
+  tests/fate/libavformat.mak
+  tests/mpegts_stream_id.py
+
+Source commits (release/9.0-oe, oldest first; * = also in another patch):
+  2026-11-04 f9a63ccb21 OE-A: 0002-fix-mpegts (OE-A 0002, undone by 76480da69e: in no patch)
+  2026-11-05 2e9d9ebe90 mpegts: add optional aac dejitter to mpeg ts muxer
+  2026-11-05 fdcfcd8ab4 avformat/mpegts: recognize ATSC E-AC-3 without bitstream probing
+  2026-11-21 76480da69e avformat/mpegts: export the stream id side data again (undoes OE-A 0002: in no patch)
+---
+ configure                        |   2 +-
+ doc/muxers.texi                  |  16 ++
+ libavformat/Makefile             |   2 +
+ libavformat/mpegtsenc.c          | 136 +++++++++++
+ libavformat/tests/mpegts_probe.c | 116 +++++++++
+ libavformat/tests/mpegtsenc.c    | 392 +++++++++++++++++++++++++++++++
+ tests/fate/libavformat.mak       |  10 +
+ tests/mpegts_stream_id.py        | 111 +++++++++
+ 8 files changed, 784 insertions(+), 1 deletion(-)
+ create mode 100644 libavformat/tests/mpegts_probe.c
+ create mode 100644 libavformat/tests/mpegtsenc.c
+ create mode 100644 tests/mpegts_stream_id.py
+
+diff --git a/configure b/configure
+index c963a009489071041fc9bd428bbdfd2208896ab9..906143f621d4fac73e919cec173f784328262744 100755
+--- a/configure
++++ b/configure
+@@ -3947,7 +3947,7 @@ mp3_demuxer_select="mpegaudio_parser"
+ mp3_muxer_select="mpegaudioheader"
+ mp4_muxer_select="mov_muxer"
+ mpegts_demuxer_select="iso_media"
+-mpegts_muxer_select="ac3_parser adts_muxer latm_muxer h264_mp4toannexb_bsf hevc_mp4toannexb_bsf vvc_mp4toannexb_bsf"
++mpegts_muxer_select="ac3_parser adts_header adts_muxer latm_muxer h264_mp4toannexb_bsf hevc_mp4toannexb_bsf vvc_mp4toannexb_bsf"
+ mpegtsraw_demuxer_select="mpegts_demuxer"
+ mxf_muxer_select="iso_writer pcm_rechunk_bsf rangecoder"
+ mxf_muxer_suggest="eia608_to_smpte436m_bsf"
+diff --git a/doc/muxers.texi b/doc/muxers.texi
+index a2489760fcd9d95cc8eda1371b1d29e4f3ddaf5e..1a5cd3ef1860b923399df599719438e600377930 100644
+--- a/doc/muxers.texi
++++ b/doc/muxers.texi
+@@ -3304,6 +3304,22 @@ Disable writing of random access indicator.
+ Preserve original timestamps, if value is set to @code{1}. Default value
+ is @code{-1}, which results in shifting timestamps so that they start from 0.
+ 
++@item aac_pts_dejitter @var{integer}
++Set the AAC and AAC-LATM timestamp dejitter threshold in milliseconds.
++Default is @code{0}, which disables dejittering; players use @code{60}.
++
++Generate timestamps from cumulative audio sample counts while the difference
++from the input timestamp is within the threshold. Larger differences and sample
++rate changes start a new sample clock, preserving discontinuities. Packets without
++sufficient timing information retain their timestamps and reset the sample clock.
++PTS and DTS are shifted together; encoded audio data is not changed.
++
++When enabled, this applies to all AAC streams of the output, including stream
++copy from HLS or DASH. For example:
++@example
++ffmpeg -i input.m3u8 -c copy -aac_pts_dejitter 60 -f mpegts output.ts
++@end example
++
+ @item omit_video_pes_length @var{boolean}
+ Omit the PES packet length for video packets. Default is @code{1} (true).
+ 
+diff --git a/libavformat/Makefile b/libavformat/Makefile
+index 68083204cf5f0325f805fd70cfa235a063735c16..f8dbe81d7d3714a1ccff6c002f67a7aedfd11306 100644
+--- a/libavformat/Makefile
++++ b/libavformat/Makefile
+@@ -801,6 +801,8 @@ TESTPROGS-$(CONFIG_FIFO_MUXER)           += $(FIFO-MUXER-TESTPROGS-yes)
+ TESTPROGS-$(CONFIG_FFRTMPCRYPT_PROTOCOL) += rtmpdh
+ TESTPROGS-$(CONFIG_HLS_DEMUXER)          += hls
+ TESTPROGS-$(CONFIG_HTTP_PROTOCOL)        += http httpcookie
++TESTPROGS-$(CONFIG_MPEGTS_MUXER)         += mpegtsenc
++TESTPROGS-$(CONFIG_MPEGTS_DEMUXER)       += mpegts_probe
+ TESTPROGS-$(CONFIG_NETWORK)              += noproxy
+ TESTPROGS-$(CONFIG_SRTP)                 += srtp
+ TESTPROGS-$(CONFIG_IMF_DEMUXER)          += imf
+diff --git a/libavformat/mpegtsenc.c b/libavformat/mpegtsenc.c
+index f5150ce7bb1fb965e3c9a50731831f7b8d18fe59..2f5f045fa9c08b25474fd759bf1412a27c70f82b 100644
+--- a/libavformat/mpegtsenc.c
++++ b/libavformat/mpegtsenc.c
+@@ -29,10 +29,13 @@
+ #include "libavutil/opt.h"
+ 
+ #include "libavcodec/ac3_parser_internal.h"
++#include "libavcodec/adts_header.h"
++#include "libavcodec/adts_parser.h"
+ #include "libavcodec/bytestream.h"
+ #include "libavcodec/defs.h"
+ #include "libavcodec/h264.h"
+ #include "libavcodec/hevc/hevc.h"
++#include "libavcodec/mpeg4audio.h"
+ #include "libavcodec/vvc.h"
+ #include "libavcodec/startcode.h"
+ 
+@@ -122,6 +125,7 @@ typedef struct MpegTSWrite {
+ #define MPEGTS_FLAG_OMIT_RAI        0x40
+     int flags;
+     int copyts;
++    int aac_pts_dejitter;
+     int tables_version;
+     int64_t pat_period_us;
+     int64_t sdt_period_us;
+@@ -271,6 +275,13 @@ typedef struct MpegTSWriteStream {
+     int opus_queued_samples;
+     int opus_pending_trim_start;
+ 
++    /* AAC timestamp dejitter: the sample clock starts at aac_anchor_pts
++     * (90 kHz, AV_NOPTS_VALUE: no clock) and has counted aac_samples
++     * samples of aac_sample_rate since */
++    int64_t aac_anchor_pts;
++    int64_t aac_samples;
++    int aac_sample_rate;
++
+     DVBAC3Descriptor *dvb_ac3_desc;
+ 
+     int nb_stream_groups;
+@@ -1301,6 +1312,7 @@ static int mpegts_init(AVFormatContext *s)
+         }
+         ts_st->payload_pts     = AV_NOPTS_VALUE;
+         ts_st->payload_dts     = AV_NOPTS_VALUE;
++        ts_st->aac_anchor_pts  = AV_NOPTS_VALUE;
+         ts_st->cc              = 15;
+         ts_st->discontinuity   = ts->flags & MPEGTS_FLAG_DISCONT;
+         if (st->codecpar->codec_id == AV_CODEC_ID_AAC &&
+@@ -1958,6 +1970,118 @@ static int opus_get_packet_samples(AVFormatContext *s, AVPacket *pkt)
+     return duration;
+ }
+ 
++static int64_t aac_packet_samples(AVFormatContext *s, AVStream *st,
++                                  const AVPacket *pkt, int *sample_rate)
++{
++    const AVCodecParameters *par = st->codecpar;
++    int64_t samples = 0;
++
++    *sample_rate = 0;
++    if (par->codec_id == AV_CODEC_ID_AAC && pkt->size >= 2 &&
++        (AV_RB16(pkt->data) & 0xfff6) == 0xfff0) {
++        const uint8_t *buf = pkt->data;
++        int size = pkt->size;
++
++        while (size > 0) {
++            AACADTSHeaderInfo hdr, *phdr = &hdr;
++
++            if (size < AV_AAC_ADTS_HEADER_SIZE ||
++                avpriv_adts_header_parse(&phdr, buf, size) < 0 ||
++                hdr.frame_length > size ||
++                (*sample_rate && *sample_rate != hdr.sample_rate))
++                return 0;
++            *sample_rate = hdr.sample_rate;
++            samples += hdr.samples;
++            buf  += hdr.frame_length;
++            size -= hdr.frame_length;
++        }
++        return samples;
++    }
++
++    /* ASC describes the core clock, including for HE-AAC with doubled output
++     * sample rate. Do not mix core frame samples with the output sample rate. */
++    if (par->codec_id == AV_CODEC_ID_AAC && par->extradata_size > 0) {
++        MPEG4AudioConfig cfg = { 0 };
++        int bit = avpriv_mpeg4audio_get_config2(&cfg, par->extradata,
++                                               par->extradata_size, 1, s);
++
++        if (bit < 0)
++            return 0;
++        if (cfg.sample_rate > 0 && bit < (int64_t)par->extradata_size * 8 &&
++            (cfg.object_type == AOT_AAC_MAIN || cfg.object_type == AOT_AAC_LC ||
++             cfg.object_type == AOT_AAC_SSR  || cfg.object_type == AOT_AAC_LTP)) {
++            *sample_rate = cfg.sample_rate;
++            return par->extradata[bit / 8] & (0x80 >> (bit % 8)) ? 960 : 1024;
++        }
++    }
++
++    *sample_rate = par->sample_rate;
++    if (*sample_rate <= 0)
++        return 0;
++    if (par->frame_size > 0 && par->codec_id == AV_CODEC_ID_AAC_LATM) {
++        int offset = 0;
++
++        while (pkt->size - offset >= 3 &&
++               (AV_RB16(pkt->data + offset) & 0xffe0) == 0x56e0) {
++            int length = (AV_RB16(pkt->data + offset + 1) & 0x1fff) + 3;
++
++            if (length > pkt->size - offset)
++                return 0;
++            samples += par->frame_size;
++            offset += length;
++        }
++        return offset == pkt->size ? samples : 0;
++    }
++    if (par->frame_size > 0)
++        return par->frame_size;
++    if (pkt->duration > 0)
++        return av_rescale_q(pkt->duration, st->time_base,
++                            (AVRational) { 1, *sample_rate });
++    return 0;
++}
++
++/* Return true when a new sample clock starts, so buffered audio can be
++ * emitted before the discontinuity rather than sharing its PES timestamp. */
++static int aac_dejitter(AVFormatContext *s, AVStream *st, const AVPacket *pkt,
++                        int64_t *pts, int64_t *dts)
++{
++    MpegTSWrite *ts = s->priv_data;
++    MpegTSWriteStream *ts_st = st->priv_data;
++    int sample_rate;
++    int64_t samples, expected, diff;
++    int64_t threshold = (int64_t)ts->aac_pts_dejitter * 90;
++
++    samples = aac_packet_samples(s, st, pkt, &sample_rate);
++    if (*pts == AV_NOPTS_VALUE || samples <= 0) {
++        av_log(s, AV_LOG_DEBUG, "AAC dejitter reset for stream %d: "
++               "missing timestamp or sample count\n", st->index);
++        ts_st->aac_anchor_pts = AV_NOPTS_VALUE;
++        return 0;
++    }
++
++    if (ts_st->aac_anchor_pts != AV_NOPTS_VALUE &&
++        ts_st->aac_sample_rate == sample_rate) {
++        expected = av_sat_add64(ts_st->aac_anchor_pts,
++                               av_rescale(ts_st->aac_samples, 90000, sample_rate));
++        diff = av_sat_sub64(*pts, expected);
++        if (diff >= -threshold && diff <= threshold &&
++            ts_st->aac_samples <= INT64_MAX - samples) {
++            *pts = expected;
++            if (*dts != AV_NOPTS_VALUE)
++                *dts = av_sat_sub64(*dts, diff);
++            ts_st->aac_samples += samples;
++            return 0;
++        }
++        av_log(s, AV_LOG_DEBUG, "AAC dejitter resync for stream %d: "
++               "timestamp error %"PRId64" ticks\n", st->index, diff);
++    }
++
++    ts_st->aac_anchor_pts = *pts;
++    ts_st->aac_samples = samples;
++    ts_st->aac_sample_rate = sample_rate;
++    return 1;
++}
++
+ static uint8_t *h26x_prefix_aud(const uint8_t *aud, const int aud_size,
+     const uint8_t *extra_data, const int extra_size, AVPacket *pkt, int *size)
+ {
+@@ -2001,6 +2125,16 @@ static int mpegts_write_packet_internal(AVFormatContext *s, AVPacket *pkt)
+     if (stream_id_p)
+         stream_id = stream_id_p[0];
+ 
++    if (ts->aac_pts_dejitter &&
++        (st->codecpar->codec_id == AV_CODEC_ID_AAC ||
++         st->codecpar->codec_id == AV_CODEC_ID_AAC_LATM) &&
++        aac_dejitter(s, st, pkt, &pts, &dts) && ts_st->payload_size) {
++        mpegts_write_pes(s, st, ts_st->payload, ts_st->payload_size,
++                         ts_st->payload_pts, ts_st->payload_dts,
++                         ts_st->payload_flags & AV_PKT_FLAG_KEY, stream_id);
++        ts_st->payload_size = 0;
++    }
++
+     if (!ts->first_dts_checked && dts != AV_NOPTS_VALUE) {
+         ts->first_pcr += dts * SYSTEM_CLOCK_FREQUENCY_DIVISOR;
+         ts->first_dts_checked = 1;
+@@ -2507,6 +2641,8 @@ static const AVOption options[] = {
+     { "omit_rai", "Disable writing of random access indicator",
+       0, AV_OPT_TYPE_CONST, { .i64 = MPEGTS_FLAG_OMIT_RAI }, 0, INT_MAX, ENC, .unit = "mpegts_flags" },
+     { "mpegts_copyts", "don't offset dts/pts", OFFSET(copyts), AV_OPT_TYPE_BOOL, { .i64 = -1 }, -1, 1, ENC },
++    { "aac_pts_dejitter", "AAC timestamp dejitter threshold in milliseconds (0 disables)",
++      OFFSET(aac_pts_dejitter), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, ENC },
+     { "tables_version", "set PAT, PMT, SDT and NIT version", OFFSET(tables_version), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 31, ENC },
+     { "omit_video_pes_length", "Omit the PES packet length for video packets",
+       OFFSET(omit_video_pes_length), AV_OPT_TYPE_BOOL, { .i64 = 1 }, 0, 1, ENC },
+diff --git a/libavformat/tests/mpegts_probe.c b/libavformat/tests/mpegts_probe.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cac5bc961daa2ef47c20baed074893ff8fbcd5c
+--- /dev/null
++++ b/libavformat/tests/mpegts_probe.c
+@@ -0,0 +1,116 @@
++/* This file is part of FFmpeg, licensed under the GNU LGPL version 2.1 or later. */
++#include <string.h>
++
++#include "libavutil/avassert.h"
++#include "libavutil/bswap.h"
++#include "libavutil/crc.h"
++#include "libavutil/intreadwrite.h"
++#include "libavutil/mem.h"
++#include "libavformat/avformat.h"
++
++typedef struct Reader {
++    uint8_t *data;
++    int size, pos;
++} Reader;
++
++static int read_packet(void *opaque, uint8_t *buf, int size)
++{
++    Reader *r = opaque;
++    size = FFMIN(size, r->size - r->pos);
++    if (!size)
++        return AVERROR_EOF;
++    memcpy(buf, r->data + r->pos, size);
++    r->pos += size;
++    return size;
++}
++
++/* The muxer announces E-AC-3 twice: by the stream type and by a registration
++ * descriptor "EAC3". Broadcasts and many packagers send the stream type
++ * alone: overwrite the format identifier of every PMT so that only the
++ * stream type is left, and return that type. */
++static int strip_registration(uint8_t *data, int size)
++{
++    static const uint8_t reg[] = { 0x05, 0x04, 'E', 'A', 'C', '3' };
++    int stream_type = -1, patched = 0;
++
++    for (int off = 0; off + 188 <= size; off += 188) {
++        uint8_t *p = data + off, *section, *d = NULL;
++        int len;
++
++        /* payload unit start, no adaptation field, pointer field 0, PMT */
++        if (p[0] != 0x47 || !(p[1] & 0x40) || (p[3] & 0x30) != 0x10 ||
++            p[4] != 0 || p[5] != 0x02)
++            continue;
++        section = p + 5;
++        len = 3 + (AV_RB16(section + 1) & 0xfff);
++        av_assert0(len <= 183 && len > 16);
++        for (int i = 12; i + (int)sizeof(reg) <= len - 4; i++)
++            if (!memcmp(section + i, reg, sizeof(reg))) {
++                d = section + i;
++                break;
++            }
++        av_assert0(d);
++        /* the only elementary stream entry follows the program info */
++        stream_type = section[12 + (AV_RB16(section + 10) & 0xfff)];
++        memcpy(d + 2, "none", 4);
++        AV_WB32(section + len - 4,
++                av_bswap32(av_crc(av_crc_get_table(AV_CRC_32_IEEE), -1,
++                                  section, len - 4)));
++        patched++;
++    }
++    av_assert0(patched);
++    return stream_type;
++}
++
++int main(void)
++{
++    AVFormatContext *out = NULL, *in = avformat_alloc_context();
++    AVIOContext *io;
++    AVStream *st;
++    AVPacket *pkt = av_packet_alloc();
++    Reader reader = {0};
++    int i, found = 0;
++
++    av_assert0(in && pkt);
++    av_assert0(avformat_alloc_output_context2(&out, NULL, "mpegts", NULL) >= 0);
++    st = avformat_new_stream(out, NULL);
++    av_assert0(st);
++    st->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
++    st->codecpar->codec_id = AV_CODEC_ID_EAC3;
++    st->codecpar->sample_rate = 48000;
++    av_channel_layout_default(&st->codecpar->ch_layout, 2);
++    av_assert0(avio_open_dyn_buf(&out->pb) >= 0);
++    av_assert0(avformat_write_header(out, NULL) >= 0);
++    av_assert0(av_new_packet(pkt, 256) >= 0);
++    memset(pkt->data, 0, pkt->size);
++    pkt->data[0] = 0x0b;
++    pkt->data[1] = 0x77;
++    pkt->data[3] = 127;
++    pkt->data[4] = 0x34;
++    pkt->data[5] = 0x80;
++    for (i = 0; i < 10; i++) {
++        pkt->pts = pkt->dts = i * 2880;
++        pkt->duration = 2880;
++        av_assert0(av_write_frame(out, pkt) >= 0);
++    }
++    av_assert0(av_write_trailer(out) >= 0);
++    reader.size = avio_close_dyn_buf(out->pb, &reader.data);
++    out->pb = NULL;
++    avformat_free_context(out);
++    /* ATSC E-AC-3 */
++    av_assert0(strip_registration(reader.data, reader.size) == 0x87);
++    io = avio_alloc_context(av_malloc(4096), 4096, 0, &reader, read_packet, NULL, NULL);
++    av_assert0(io);
++    in->pb = io;
++    /* no avformat_find_stream_info(): the codec is known from the PMT */
++    av_assert0(avformat_open_input(&in, NULL, av_find_input_format("mpegts"), NULL) >= 0);
++    for (i = 0; i < in->nb_streams; i++)
++        found |= in->streams[i]->codecpar->codec_id == AV_CODEC_ID_EAC3;
++    av_assert0(found);
++    avformat_close_input(&in);
++    av_freep(&io->buffer);
++    avio_context_free(&io);
++    av_packet_free(&pkt);
++    av_free(reader.data);
++    return 0;
++}
+diff --git a/libavformat/tests/mpegtsenc.c b/libavformat/tests/mpegtsenc.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..7efe53fd0b8fdb64b5e523dbddfd088a623ccccf
+--- /dev/null
++++ b/libavformat/tests/mpegtsenc.c
+@@ -0,0 +1,392 @@
++/*
++ * MPEG-TS AAC timestamp dejitter tests
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#include <stdio.h>
++#include <string.h>
++
++#include "libavutil/channel_layout.h"
++#include "libavutil/intreadwrite.h"
++#include "libavutil/mathematics.h"
++#include "libavutil/mem.h"
++#include "libavutil/opt.h"
++#include "libavformat/avformat.h"
++#include "libavformat/mux.h"
++
++enum Mode { ADTS, RAW, RAW_SHORT, RAW_HE, LATM, OTHER };
++
++/* Thresholds: -1 stands for the 60 ms a player would set, UNSET leaves the
++ * option at its default, which is 0 (no dejittering). */
++#define UNSET (-2)
++
++typedef struct Expected {
++    int stream;
++    int64_t pts, dts;
++} Expected;
++
++typedef struct Test {
++    AVFormatContext *ctx;
++    Expected expected[4096];
++    int count;
++    enum Mode mode;
++    int flush;
++    const char *name;
++} Test;
++
++static int init(Test *t, const char *name, enum Mode mode, int rate,
++                int threshold, int flush, int streams, int latm)
++{
++    int ret;
++
++    *t = (Test) { .mode = mode, .flush = flush, .name = name };
++    ret = avformat_alloc_output_context2(&t->ctx, NULL, "mpegts", NULL);
++    if (ret < 0)
++        return ret;
++    t->ctx->avoid_negative_ts = AVFMT_AVOID_NEG_TS_DISABLED;
++    t->ctx->max_delay = 1000000;
++    if ((ret = av_opt_set_int(t->ctx->priv_data, "mpegts_copyts", 1, 0)) < 0 ||
++        (threshold != UNSET &&
++         (ret = av_opt_set_int(t->ctx->priv_data, "aac_pts_dejitter",
++                               threshold < 0 ? 60 : threshold, 0)) < 0) ||
++        (latm && (ret = av_opt_set(t->ctx->priv_data, "mpegts_flags", "latm", 0)) < 0))
++        return ret;
++    for (int i = 0; i < streams; i++) {
++        AVStream *st = avformat_new_stream(t->ctx, NULL);
++        AVCodecParameters *par;
++
++        if (!st)
++            return AVERROR(ENOMEM);
++        par = st->codecpar;
++        par->codec_type = AVMEDIA_TYPE_AUDIO;
++        par->codec_id = mode == LATM ? AV_CODEC_ID_AAC_LATM :
++                        mode == OTHER ? AV_CODEC_ID_MP2 : AV_CODEC_ID_AAC;
++        par->sample_rate = rate;
++        par->frame_size = 1024;
++        av_channel_layout_default(&par->ch_layout, 2);
++        if (mode == RAW || mode == RAW_SHORT || mode == RAW_HE) {
++            par->extradata_size = mode == RAW_HE ? 4 : 2;
++            par->extradata = av_mallocz(par->extradata_size + AV_INPUT_BUFFER_PADDING_SIZE);
++            if (!par->extradata)
++                return AVERROR(ENOMEM);
++            par->extradata[0] = 0x11;
++            par->extradata[1] = 0x90; /* AAC-LC, 48 kHz, stereo */
++            if (mode == RAW_SHORT)
++                par->extradata[1] |= 4;
++            if (mode == RAW_HE) {
++                /* HE-AAC, 24 kHz core, 48 kHz output, stereo */
++                static const uint8_t asc[] = { 0x2b, 0x11, 0x88, 0x00 };
++                memcpy(par->extradata, asc, sizeof(asc));
++                par->frame_size = 2048;
++            }
++        }
++    }
++    if ((ret = avio_open_dyn_buf(&t->ctx->pb)) < 0)
++        return ret;
++    return avformat_write_header(t->ctx, NULL);
++}
++
++static int send_packet(Test *t, int stream, int64_t pts, int64_t dts,
++                       int64_t expected_pts, int64_t expected_dts,
++                       int blocks, int frames, int rate)
++{
++    AVPacket *pkt = av_packet_alloc();
++    int ret;
++
++    if (!pkt)
++        return AVERROR(ENOMEM);
++    ret = av_new_packet(pkt, 32 * frames);
++    if (ret < 0)
++        goto end;
++    memset(pkt->data, 0, pkt->size);
++    for (int i = 0; i < frames; i++) {
++        uint8_t *p = pkt->data + 32 * i;
++
++        if (t->mode == ADTS) {
++            p[0] = 0xff;
++            p[1] = 0xf1;
++            p[2] = 0x40 | ((rate == 44100 ? 4 : 3) << 2);
++            p[3] = 0x80;
++            p[4] = 4;
++            p[5] = 0x1f;
++            p[6] = 0xfc | (blocks - 1);
++        } else if (t->mode == LATM) {
++            p[0] = 0x56;
++            p[1] = 0xe0;
++            p[2] = 29;
++        }
++    }
++    pkt->stream_index = stream;
++    pkt->pts = pts;
++    pkt->dts = dts;
++    pkt->duration = av_rescale(1024 * blocks * frames, 90000, rate);
++    if (expected_pts != AV_NOPTS_VALUE) {
++        if (t->count == FF_ARRAY_ELEMS(t->expected)) {
++            ret = AVERROR(ENOSPC);
++            goto end;
++        }
++        t->expected[t->count++] = (Expected) { stream, expected_pts, expected_dts };
++    }
++    ret = av_write_frame(t->ctx, pkt);
++    if (ret >= 0 && (pkt->pts != pts || pkt->dts != dts))
++        ret = AVERROR_BUG;
++    if (ret >= 0 && t->flush)
++        ret = av_write_frame(t->ctx, NULL);
++end:
++    av_packet_free(&pkt);
++    return ret;
++}
++
++static int64_t read_pts(const uint8_t *p)
++{
++    return ((int64_t)(p[0] & 14) << 29) | (p[1] << 22) |
++           ((p[2] & 254) << 14) | (p[3] << 7) | (p[4] >> 1);
++}
++
++static int finish(Test *t, int ret)
++{
++    uint8_t *buf = NULL;
++    int size = 0, count = 0;
++
++    if (ret >= 0)
++        ret = av_write_trailer(t->ctx);
++    if (t->ctx && t->ctx->pb)
++        size = avio_close_dyn_buf(t->ctx->pb, &buf);
++    if (t->ctx)
++        t->ctx->pb = NULL;
++    for (int off = 0; ret >= 0 && off + 188 <= size; off += 188) {
++        const uint8_t *p = buf + off, *pes;
++        int pid = AV_RB16(p + 1) & 8191;
++        int start = 4 + ((p[3] & 32) ? p[4] + 1 : 0);
++        int64_t pts, dts;
++        const Expected *e;
++
++        if (!(p[1] & 64) || !(p[3] & 16) || pid < 256 ||
++            pid >= 256 + t->ctx->nb_streams || start + 14 > 188)
++            continue;
++        pes = p + start;
++        if (AV_RB24(pes) != 1 || !(pes[7] & 128))
++            continue;
++        pts = read_pts(pes + 9);
++        dts = (pes[7] & 64) ? read_pts(pes + 14) : pts;
++        if (count >= t->count) {
++            ret = AVERROR_INVALIDDATA;
++            break;
++        }
++        e = &t->expected[count++];
++        if (pid != 256 + e->stream ||
++            pts != (e->pts & 0x1ffffffffLL) ||
++            dts != (e->dts & 0x1ffffffffLL)) {
++            fprintf(stderr, "%s: PES %d: got %"PRId64"/%"PRId64
++                    ", expected %"PRId64"/%"PRId64"\n",
++                    t->name, count, pts, dts, e->pts, e->dts);
++            ret = AVERROR_INVALIDDATA;
++        }
++    }
++    if (ret >= 0 && count != t->count)
++        ret = AVERROR_INVALIDDATA;
++    if (ret < 0)
++        fprintf(stderr, "%s failed (PES %d/%d): %s\n",
++                t->name, count, t->count, av_err2str(ret));
++    av_free(buf);
++    avformat_free_context(t->ctx);
++    return ret < 0;
++}
++
++static int jitter(enum Mode mode, int rate, int threshold, int latm,
++                  int64_t base)
++{
++    Test t;
++    int ret = init(&t, "jitter", mode, rate, threshold, 1, 2, latm);
++
++    for (int i = 0; ret >= 0 && i < 1200; i++) {
++        for (int stream = 0; ret >= 0 && stream < 2; stream++) {
++            int64_t exact = base + stream * 9000 + av_rescale(i * 1024LL, 90000, rate);
++            int64_t pts = exact + (i ? (i % 3 - 1) * 450 : 0);
++            int64_t expected = threshold == 0 || threshold == UNSET ||
++                               mode == OTHER ? pts : exact;
++
++            ret = send_packet(&t, stream, pts, pts - 90,
++                              expected, expected - 90, 1, 1, rate);
++        }
++    }
++    return finish(&t, ret);
++}
++
++static int boundaries(void)
++{
++    Test t;
++    int ret = init(&t, "threshold boundaries", ADTS, 48000, 10, 1, 1, 0);
++    const int64_t input[] = { 90000, 92820, 92940, 96661, 99031 };
++    const int64_t expected[] = { 90000, 91920, 93840, 96661, 98581 };
++
++    for (int i = 0; ret >= 0 && i < FF_ARRAY_ELEMS(input); i++)
++        ret = send_packet(&t, 0, input[i], input[i], expected[i], expected[i],
++                          1, 1, 48000);
++    return finish(&t, ret);
++}
++
++static int aggregation(void)
++{
++    Test t;
++    int ret = init(&t, "PES resynchronization", ADTS, 48000, -1, 0, 1, 0);
++
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 90000, 90000, 90000, 90000, 1, 1, 48000);
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 92200, 92200, AV_NOPTS_VALUE, 0, 1, 1, 48000);
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 110000, 110000, 110000, 110000, 1, 1, 48000);
++    return finish(&t, ret);
++}
++
++static int sample_counts(void)
++{
++    Test t;
++    int ret = init(&t, "ADTS sample counts and rate change", ADTS, 48000, -1, 1, 1, 0);
++
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 90000, 90000, 90000, 90000, 2, 2, 48000);
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 97900, 97900, 97680, 97680, 1, 1, 48000);
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 100000, 100000, 100000, 100000, 1, 1, 44100);
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 102500, 102500, 102090, 102090, 1, 1, 44100);
++    return finish(&t, ret);
++}
++
++static int configured_samples(enum Mode mode, int samples)
++{
++    Test t;
++    int ret = init(&t, "ASC sample clock", mode, 48000, -1, 1, 1, 1);
++    int64_t step = av_rescale(samples, 90000, 48000);
++
++    for (int i = 0; ret >= 0 && i < 10; i++) {
++        int64_t exact = 90000 + i * step;
++        int64_t pts = exact + (i ? 300 : 0);
++
++        ret = send_packet(&t, 0, pts, pts, exact, exact, 1, 1, 48000);
++    }
++    return finish(&t, ret);
++}
++
++static int unavailable_samples(void)
++{
++    Test t;
++    int ret = init(&t, "unavailable sample count resets clock", LATM, 48000, -1, 1, 1, 0);
++
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 90000, 90000, 90000, 90000, 1, 1, 48000);
++    if (ret >= 0) {
++        t.ctx->streams[0]->codecpar->frame_size = 0;
++        ret = send_packet(&t, 0, 92200, 92200, 92200, 92200, 0, 1, 48000);
++    }
++    if (ret >= 0) {
++        t.ctx->streams[0]->codecpar->frame_size = 1024;
++        ret = send_packet(&t, 0, 94400, 94400, 94400, 94400, 1, 1, 48000);
++    }
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 96500, 96500, 96320, 96320, 1, 1, 48000);
++    return finish(&t, ret);
++}
++
++static int latm_samples(int frame_size)
++{
++    Test t;
++    int ret = init(&t, "LATM sample accounting", LATM, 48000, -1, 1, 1, 0);
++
++    if (ret >= 0) {
++        t.ctx->streams[0]->codecpar->frame_size = frame_size;
++        ret = send_packet(&t, 0, 90000, 90000, 90000, 90000, 1, 2, 48000);
++    }
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 94000, 94000, 93840, 93840, 1, 1, 48000);
++    return finish(&t, ret);
++}
++
++static int clean(void)
++{
++    Test t;
++    int ret = init(&t, "clean timestamps", ADTS, 48000, -1, 1, 1, 0);
++
++    for (int i = 0; ret >= 0 && i < 10; i++) {
++        int64_t pts = 90000 + i * 1920;
++        ret = send_packet(&t, 0, pts, pts, pts, pts, 1, 1, 48000);
++    }
++    return finish(&t, ret);
++}
++
++static int reset_packet(int missing_pts)
++{
++    Test t;
++    uint8_t data[32] = { 0x56, 0xe0, 29 };
++    AVPacket pkt = { .data = data, .size = sizeof(data), .duration = 1920,
++                     .pts = missing_pts ? AV_NOPTS_VALUE : 92200, .dts = 92200 };
++    int ret = init(&t, "missing PTS or truncated frame resets clock",
++                   LATM, 48000, -1, 1, 1, 0);
++
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 90000, 90000, 90000, 90000, 1, 1, 48000);
++    if (ret >= 0) {
++        if (!missing_pts) {
++            data[2] = 63;
++            t.expected[t.count++] = (Expected) { 0, 92200, 92200 };
++        }
++        /* The generic muxing layer synthesizes missing PTS; exercise the
++         * muxer's own reset path without that synthesis. */
++        ret = ffofmt(t.ctx->oformat)->write_packet(t.ctx, &pkt);
++        if (ret >= 0)
++            ret = av_write_frame(t.ctx, NULL);
++    }
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 94400, 94400, 94400, 94400, 1, 1, 48000);
++    if (ret >= 0)
++        ret = send_packet(&t, 0, 96500, 96500, 96320, 96320, 1, 1, 48000);
++    return finish(&t, ret);
++}
++
++int main(void)
++{
++    int failed = 0;
++
++    av_log_set_level(AV_LOG_ERROR);
++    failed |= jitter(ADTS, 48000, -1, 0, 90000);
++    failed |= jitter(ADTS, 44100, -1, 0, 90000);
++    failed |= jitter(ADTS, 48000, 0, 0, 90000);
++    failed |= jitter(ADTS, 48000, UNSET, 0, 90000);
++    failed |= jitter(RAW, 48000, UNSET, 0, 90000);
++    failed |= jitter(LATM, 48000, UNSET, 0, 90000);
++    failed |= jitter(RAW, 48000, -1, 0, 90000);
++    failed |= jitter(RAW, 48000, -1, 1, 90000);
++    failed |= jitter(LATM, 48000, -1, 0, 90000);
++    failed |= jitter(OTHER, 48000, -1, 0, 90000);
++    failed |= jitter(ADTS, 48000, -1, 0, (1LL << 33) - 90000);
++    failed |= jitter(ADTS, 48000, -1, 0, -90000);
++    failed |= boundaries();
++    failed |= aggregation();
++    failed |= sample_counts();
++    failed |= configured_samples(RAW_SHORT, 960);
++    failed |= configured_samples(RAW_HE, 2048);
++    failed |= unavailable_samples();
++    failed |= latm_samples(1024);
++    failed |= latm_samples(0);
++    failed |= clean();
++    failed |= reset_packet(0);
++    failed |= reset_packet(1);
++    return failed;
++}
+diff --git a/tests/fate/libavformat.mak b/tests/fate/libavformat.mak
+index 55f1234104e3b854c7499393f932027494988046..c320ca2674e64903a32c58c17b03ccd80c504a7e 100644
+--- a/tests/fate/libavformat.mak
++++ b/tests/fate/libavformat.mak
+@@ -119,6 +119,16 @@ fate-hls-parse-master-media-start: CMD = run libavformat/tests/hls$(EXESUF) $(TA
+ 
+ FATE_LIBAVFORMAT-$(call ALLYES, HLS_DEMUXER FILE_PROTOCOL) += $(FATE_HLS_PARSE)
+ 
++FATE_LIBAVFORMAT-$(CONFIG_MPEGTS_MUXER) += fate-mpegtsenc
++fate-mpegtsenc: libavformat/tests/mpegtsenc$(EXESUF)
++fate-mpegtsenc: CMD = run libavformat/tests/mpegtsenc$(EXESUF)
++fate-mpegtsenc: CMP = null
++
++FATE_LIBAVFORMAT-$(call ALLYES, MPEGTS_MUXER MPEGTS_DEMUXER) += fate-mpegts-probe
++fate-mpegts-probe: libavformat/tests/mpegts_probe$(EXESUF)
++fate-mpegts-probe: CMD = run libavformat/tests/mpegts_probe$(EXESUF)
++fate-mpegts-probe: CMP = null
++
+ FATE_LIBAVFORMAT-$(CONFIG_IMF_DEMUXER) += fate-imf
+ fate-imf: libavformat/tests/imf$(EXESUF)
+ fate-imf: CMD = run libavformat/tests/imf$(EXESUF)
+diff --git a/tests/mpegts_stream_id.py b/tests/mpegts_stream_id.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7373720da9b66389e1907255872686b4043b4471
+--- /dev/null
++++ b/tests/mpegts_stream_id.py
+@@ -0,0 +1,111 @@
++"""MPEG-TS demuxer: PES stream_id side data and unchanged packet payloads.
++
++Every packet read from MPEG-TS carries its PES stream_id as
++AV_PKT_DATA_MPEGTS_STREAM_ID side data, and the payload is the elementary
++stream data alone: the same sizes as the packets the encoder wrote, also
++after a TS -> TS remux with -c copy.
++"""
++
++import argparse
++import json
++import math
++import os
++from pathlib import Path
++import struct
++import subprocess
++import tempfile
++
++SIDE_DATA = "MPEGTS Stream ID"
++DURATION = 4
++
++
++def run(*arguments):
++    result = subprocess.run(arguments, capture_output=True, timeout=60)
++    if result.returncode:
++        raise RuntimeError(" ".join(map(str, arguments)) + "\n" +
++                           result.stdout.decode(errors="replace") +
++                           result.stderr.decode(errors="replace"))
++    return result.stdout.decode()
++
++
++def generate(root, ffmpeg):
++    video = root / "video.raw"
++    with video.open("wb") as stream:
++        for frame in range(DURATION * 25):
++            stream.write(bytes(16 + (pixel * 13 + frame * 7) % 220
++                               for pixel in range(64 * 64)))
++            stream.write(bytes([128]) * (64 * 64 // 2))
++    audio = root / "audio.pcm"
++    audio.write_bytes(b"".join(struct.pack("<hh", value, value)
++                               for i in range(48000 * DURATION)
++                               for value in [int(6000 * math.sin(2 * math.pi * 440 * i / 48000))]))
++    reference = root / "reference.nut"
++    run(ffmpeg, "-y", "-v", "error",
++        "-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", "64x64",
++        "-framerate", "25", "-i", str(video),
++        "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", str(audio),
++        "-map", "0:v", "-map", "1:a",
++        "-c:v", "mpeg2video", "-g", "12", "-bf", "2", "-c:a", "ac3", "-b:a", "96k",
++        str(reference))
++    ts = root / "demux.ts"
++    run(ffmpeg, "-y", "-v", "error", "-i", str(reference), "-map", "0",
++        "-c", "copy", str(ts))
++    remux = root / "remux.ts"
++    run(ffmpeg, "-y", "-v", "error", "-i", str(ts), "-map", "0",
++        "-c", "copy", str(remux))
++    return reference, ts, remux
++
++
++def packets(ffprobe, path):
++    data = json.loads(run(ffprobe, "-v", "error", "-show_streams",
++                          "-show_packets", "-of", "json", str(path)))
++    types = {stream["index"]: stream["codec_type"] for stream in data["streams"]}
++    result = {}
++    for packet in data["packets"]:
++        side_data = [entry.get("side_data_type")
++                     for entry in packet.get("side_data_list", [])]
++        result.setdefault(types[packet["stream_index"]], []).append(
++            (int(packet["size"]), side_data))
++    return result
++
++
++def check(ffprobe, reference, ts, remux):
++    expected = packets(ffprobe, reference)
++    assert sorted(expected) == ["audio", "video"], expected.keys()
++    for path in (ts, remux):
++        got = packets(ffprobe, path)
++        assert sorted(got) == sorted(expected), (path.name, got.keys())
++        for kind, want in expected.items():
++            sizes = [size for size, _ in got[kind]]
++            want_sizes = [size for size, _ in want]
++            assert len(want_sizes) >= 20, (kind, len(want_sizes))
++            # the payload is the elementary stream alone: no side data
++            # appended to it, nothing lost
++            assert sizes == want_sizes, (path.name, kind, len(sizes), len(want_sizes),
++                                         [(i, a, b) for i, (a, b) in
++                                          enumerate(zip(sizes, want_sizes)) if a != b][:5])
++            # every PES packet exports its stream_id; a frame that the
++            # parser hands out only when flushed at the end has none
++            missing = sum(SIDE_DATA not in side_data for _, side_data in got[kind])
++            assert missing <= 2, (path.name, kind,
++                                  f"{missing} of {len(sizes)} packets without {SIDE_DATA!r}")
++        print(f"{path.name}: " + ", ".join(
++            f"{kind} {len(got[kind])} packets, sizes as encoded, {SIDE_DATA} present"
++            for kind in sorted(got)))
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--ffmpeg", required=True)
++    parser.add_argument("--ffprobe",
++                        help="default: ffprobe next to the ffmpeg tool")
++    args = parser.parse_args()
++    ffprobe = args.ffprobe or os.path.join(os.path.dirname(args.ffmpeg) or ".",
++                                           "ffprobe" + os.path.splitext(args.ffmpeg)[1])
++    with tempfile.TemporaryDirectory(prefix="ffmpeg-mpegts-sid-") as directory:
++        check(ffprobe, *generate(Path(directory), args.ffmpeg))
++    print("mpegts_stream_id: OK")
++
++
++if __name__ == "__main__":
++    main()

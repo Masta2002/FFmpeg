@@ -1,0 +1,411 @@
+From 591d5f41cc7ebfc4469df07a42956c6387c0474d Mon Sep 17 00:00:00 2001
+From: skyjet18 <57456827+skyjet18@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 20:25:48 +0100
+Subject: [PATCH] avformat/mov: resolve sample KIDs from seig groups
+
+Parse seig sample-group descriptions and assignments from sgpd and sbgp, then resolve the applicable key ID for each encrypted sample. Use fragment-local descriptions when the group index indicates them, and apply a seig key ID only when the sample's current tenc key ID is zero. Clone encryption info before overriding the per-sample key ID so shared defaults remain unchanged; reject invalid group-description references.
+
+Add a self-contained FATE regression for a fragmented encrypted MP4 with a zero tenc KID and a fragment-local seig mapping.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+---
+ libavformat/isom.h                         |   6 +
+ libavformat/mov.c                          | 215 ++++++++++++++++++++-
+ tests/fate/mov-frag-encrypted-seig-kid.mp4 | Bin 0 -> 1263 bytes
+ tests/fate/mov.mak                         |   5 +
+ tests/ref/fate/mov-frag-encrypted-seig-kid |  10 +
+ 5 files changed, 228 insertions(+), 8 deletions(-)
+ create mode 100644 tests/fate/mov-frag-encrypted-seig-kid.mp4
+ create mode 100644 tests/ref/fate/mov-frag-encrypted-seig-kid
+
+diff --git a/libavformat/isom.h b/libavformat/isom.h
+index 47997a1545a24571c77d487298271b2b989ddd76..a9bf8ee948dde77286b412f55cdd92606f34d8bc 100644
+--- a/libavformat/isom.h
++++ b/libavformat/isom.h
+@@ -136,6 +136,12 @@ typedef struct MOVEncryptionIndex {
+     unsigned int nb_encrypted_samples;
+     AVEncryptionInfo **encrypted_samples;
+ 
++    uint8_t *seig_kids;
++    uint32_t seig_kid_count;
++    uint32_t seig_default_group_description_index;
++    MOVSbgp *seig_group;
++    uint32_t seig_group_count;
++
+     uint8_t* auxiliary_info_sizes;
+     size_t auxiliary_info_sample_count;
+     uint8_t auxiliary_info_default_size;
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index f00491eb559aa7944fe8b7fef9c2119a97e8d350..62d5d3ff0ed193e318ab8519b57c5bcf6509ea1f 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -94,6 +94,8 @@ typedef struct MOVParseTableEntry {
+ static int mov_read_default(MOVContext *c, AVIOContext *pb, MOVAtom atom);
+ static int mov_read_mfra(MOVContext *c, AVIOContext *f);
+ static void mov_free_stream_context(AVFormatContext *s, AVStream *st);
++static int get_current_encryption_info(MOVContext *c, MOVEncryptionIndex **encryption_index,
++                                       MOVStreamContext **sc);
+ 
+ static int mov_metadata_track_or_disc_number(MOVContext *c, AVIOContext *pb,
+                                              unsigned len, const char *key)
+@@ -4090,10 +4092,11 @@ static int mov_read_sgpd(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+ {
+     AVStream *st;
+     MOVStreamContext *sc;
++    MOVEncryptionIndex *encryption_index;
+     uint8_t version;
+     uint32_t grouping_type;
+     uint32_t default_length;
+-    av_unused uint32_t default_group_description_index;
++    uint32_t default_group_description_index;
+     uint32_t entry_count;
+ 
+     if (c->fc->nb_streams < 1)
+@@ -4105,6 +4108,99 @@ static int mov_read_sgpd(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+     avio_rb24(pb); /* flags */
+     grouping_type = avio_rl32(pb);
+ 
++    if (grouping_type == MKTAG('s','e','i','g')) {
++        uint8_t *kids;
++        int64_t start_pos = avio_tell(pb) - 8;
++        int ret = get_current_encryption_info(c, &encryption_index, &sc);
++
++        if (ret <= 0)
++            return ret;
++        if (version > 2)
++            return AVERROR_INVALIDDATA;
++
++        default_length = version >= 1 ? avio_rb32(pb) : 0;
++        default_group_description_index = version >= 2 ? avio_rb32(pb) : 0;
++        entry_count = avio_rb32(pb);
++        if (entry_count > atom.size || entry_count > INT_MAX / 16)
++            return AVERROR_INVALIDDATA;
++
++        kids = av_calloc(entry_count, 16);
++        if (entry_count && !kids)
++            return AVERROR(ENOMEM);
++
++        for (uint32_t i = 0; i < entry_count; i++) {
++            uint32_t description_length = default_length;
++            uint8_t is_protected, iv_size;
++            int64_t consumed;
++
++            if (version >= 1 && !default_length)
++                description_length = avio_rb32(pb);
++
++            if (version >= 1 && description_length < 20) {
++                ret = AVERROR_INVALIDDATA;
++                goto fail_seig;
++            }
++            consumed = avio_tell(pb) - start_pos;
++            if (consumed < 0 || consumed > atom.size ||
++                atom.size - consumed < 20 ||
++                (version >= 1 && description_length - 20 > atom.size - consumed - 20)) {
++                ret = AVERROR_INVALIDDATA;
++                goto fail_seig;
++            }
++
++            avio_r8(pb); /* reserved */
++            avio_r8(pb); /* crypt_byte_block and skip_byte_block */
++            is_protected = avio_r8(pb);
++            iv_size = avio_r8(pb);
++            if (avio_read(pb, kids + 16 * i, 16) != 16) {
++                ret = AVERROR_INVALIDDATA;
++                goto fail_seig;
++            }
++
++            if (version >= 1) {
++                consumed = avio_tell(pb) - start_pos;
++                if (consumed < 0 || consumed > atom.size ||
++                    description_length - 20 > atom.size - consumed) {
++                    ret = AVERROR_INVALIDDATA;
++                    goto fail_seig;
++                }
++                avio_skip(pb, description_length - 20);
++            } else if (is_protected && !iv_size) {
++                unsigned int constant_iv_size = avio_r8(pb);
++                consumed = avio_tell(pb) - start_pos;
++                if (consumed < 0 || consumed > atom.size ||
++                    constant_iv_size > atom.size - consumed) {
++                    ret = AVERROR_INVALIDDATA;
++                    goto fail_seig;
++                }
++                avio_skip(pb, constant_iv_size);
++            }
++
++            if (pb->eof_reached) {
++                ret = AVERROR_INVALIDDATA;
++                goto fail_seig;
++            }
++        }
++
++        {
++            int64_t consumed = avio_tell(pb) - start_pos;
++            if (consumed < 0 || consumed > atom.size) {
++                ret = AVERROR_INVALIDDATA;
++                goto fail_seig;
++            }
++        }
++
++        av_freep(&encryption_index->seig_kids);
++        encryption_index->seig_kids = kids;
++        encryption_index->seig_kid_count = entry_count;
++        encryption_index->seig_default_group_description_index = default_group_description_index;
++        return 0;
++
++fail_seig:
++        av_free(kids);
++        return ret;
++    }
++
+     /*
+      * This function only supports "sync" boxes, but the code is able to parse
+      * other boxes (such as "tscl", "tsas" and "stsa")
+@@ -4149,11 +4245,13 @@ static int mov_read_sbgp(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+ {
+     AVStream *st;
+     MOVStreamContext *sc;
++    MOVEncryptionIndex *encryption_index;
+     unsigned int i, entries;
+     uint8_t version;
+     uint32_t grouping_type;
+     MOVSbgp *table, **tablep;
+-    int *table_count;
++    unsigned int *table_count;
++    int64_t start_pos;
+ 
+     if (c->fc->nb_streams < 1)
+         return 0;
+@@ -4163,8 +4261,16 @@ static int mov_read_sbgp(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+     version = avio_r8(pb); /* version */
+     avio_rb24(pb); /* flags */
+     grouping_type = avio_rl32(pb);
++    start_pos = avio_tell(pb) - 8;
+ 
+-    if (grouping_type == MKTAG('r','a','p',' ')) {
++    if (grouping_type == MKTAG('s','e','i','g')) {
++        int ret = get_current_encryption_info(c, &encryption_index, &sc);
++
++        if (ret <= 0)
++            return ret;
++        tablep = &encryption_index->seig_group;
++        table_count = &encryption_index->seig_group_count;
++    } else if (grouping_type == MKTAG('r','a','p',' ')) {
+         tablep = &sc->rap_group;
+         table_count = &sc->rap_group_count;
+     } else if (grouping_type == MKTAG('s','y','n','c')) {
+@@ -4176,10 +4282,22 @@ static int mov_read_sbgp(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+ 
+     if (version == 1)
+         avio_rb32(pb); /* grouping_type_parameter */
++    else if (version > 1 && grouping_type == MKTAG('s','e','i','g'))
++        return AVERROR_INVALIDDATA;
+ 
+     entries = avio_rb32(pb);
+-    if (!entries)
++    {
++        int64_t consumed = avio_tell(pb) - start_pos;
++        if (consumed < 0 || consumed > atom.size)
++            return AVERROR_INVALIDDATA;
++        if (entries > (atom.size - consumed) / 8)
++            return AVERROR_INVALIDDATA;
++    }
++    if (!entries) {
++        av_freep(tablep);
++        *table_count = 0;
+         return 0;
++    }
+     if (*tablep)
+         av_log(c->fc, AV_LOG_WARNING, "Duplicated SBGP %s atom\n", av_fourcc2str(grouping_type));
+     av_freep(tablep);
+@@ -9366,11 +9484,67 @@ static MOVFragmentStreamInfo *get_frag_stream_info_from_pkt(MOVFragmentIndex *fr
+     return get_frag_stream_info(frag_index, current, id);
+ }
+ 
++static int mov_get_seig_kid(const MOVEncryptionIndex *fragment_index,
++                            const MOVEncryptionIndex *track_index,
++                            int fragment_sample_index, int track_sample_index,
++                            const uint8_t **kid)
++{
++    const MOVEncryptionIndex *group_index, *description_index;
++    uint32_t group_description_index = 0;
++    unsigned int sample_index;
++
++    *kid = NULL;
++    group_index = fragment_index &&
++                  (fragment_index->seig_group_count ||
++                   fragment_index->seig_default_group_description_index)
++                      ? fragment_index : track_index;
++    if (!group_index)
++        return 0;
++    if (group_index == fragment_index) {
++        if (fragment_sample_index < 0)
++            return 0;
++        sample_index = fragment_sample_index;
++    } else {
++        if (track_sample_index < 0)
++            return 0;
++        sample_index = track_sample_index;
++    }
++
++    for (uint32_t i = 0; i < group_index->seig_group_count; i++) {
++        const MOVSbgp *group = &group_index->seig_group[i];
++        if (sample_index < group->count) {
++            group_description_index = group->index;
++            break;
++        }
++        sample_index -= group->count;
++    }
++
++    if (!group_description_index)
++        group_description_index = group_index->seig_default_group_description_index;
++    if (!group_description_index)
++        return 0;
++
++    /* Fragment-local descriptions use indices starting at 0x10001. */
++    if (group_description_index >= 0x10000) {
++        group_description_index -= 0x10000;
++        description_index = fragment_index;
++    } else {
++        description_index = track_index;
++    }
++    if (!description_index || !group_description_index ||
++        group_description_index > description_index->seig_kid_count)
++        return AVERROR_INVALIDDATA;
++
++    *kid = description_index->seig_kids + 16 * (group_description_index - 1);
++    return 0;
++}
++
+ static int cenc_filter(MOVContext *mov, AVStream* st, MOVStreamContext *sc, AVPacket *pkt, int current_index)
+ {
+     MOVFragmentStreamInfo *frag_stream_info;
+     MOVEncryptionIndex *encryption_index;
+     AVEncryptionInfo *encrypted_sample;
++    AVEncryptionInfo *sample_copy = NULL;
+     int encrypted_index, ret;
+ 
+     frag_stream_info = get_frag_stream_info_from_pkt(&mov->frag_index, pkt, sc->id);
+@@ -9419,6 +9593,25 @@ static int cenc_filter(MOVContext *mov, AVStream* st, MOVStreamContext *sc, AVPa
+             return AVERROR_INVALIDDATA;
+         }
+ 
++        if (encrypted_sample->key_id_size == 16) {
++            static const uint8_t zero[16];
++            const uint8_t *seig_kid;
++            ret = mov_get_seig_kid(
++                frag_stream_info ? frag_stream_info->encryption_index : NULL,
++                sc->cenc.encryption_index, encrypted_index, current_index, &seig_kid);
++            if (ret < 0)
++                return ret;
++
++            if (seig_kid && memcmp(encrypted_sample->key_id, zero, sizeof(zero)) == 0 &&
++                memcmp(seig_kid, zero, sizeof(zero))) {
++                sample_copy = av_encryption_info_clone(encrypted_sample);
++                if (!sample_copy)
++                    return AVERROR(ENOMEM);
++                memcpy(sample_copy->key_id, seig_kid, sizeof(zero));
++                encrypted_sample = sample_copy;
++            }
++        }
++
+         if (mov->decryption_keys || mov->decryption_default_key || mov->decryption_video_key || mov->decryption_audio_key ||
+             mov->decryption_key_url) {
+             ret = cenc_decrypt(mov, sc, encrypted_sample, pkt->data, pkt->size);
+@@ -9427,18 +9620,22 @@ static int cenc_filter(MOVContext *mov, AVStream* st, MOVStreamContext *sc, AVPa
+              * key. The caller learns which stream it is and can drop that
+              * stream instead of losing the whole read. */
+             if (ret != AVERROR(EACCES) || !mov->decryption_key_url)
+-                return ret;
++                goto finish;
+         }
+         {
+             size_t size;
+             uint8_t *side_data = av_encryption_info_add_side_data(encrypted_sample, &size);
+-            if (!side_data)
+-                return AVERROR(ENOMEM);
++            if (!side_data) {
++                ret = AVERROR(ENOMEM);
++                goto finish;
++            }
+             ret = av_packet_add_side_data(pkt, AV_PKT_DATA_ENCRYPTION_INFO, side_data, size);
+             if (ret < 0)
+                 av_free(side_data);
+-            return ret;
+         }
++finish:
++        av_encryption_info_free(sample_copy);
++        return ret;
+     }
+ 
+     return 0;
+@@ -11258,6 +11455,8 @@ static void mov_free_encryption_index(MOVEncryptionIndex **index) {
+         av_encryption_info_free((*index)->encrypted_samples[i]);
+     }
+     av_freep(&(*index)->encrypted_samples);
++    av_freep(&(*index)->seig_kids);
++    av_freep(&(*index)->seig_group);
+     av_freep(&(*index)->auxiliary_info_sizes);
+     av_freep(&(*index)->auxiliary_offsets);
+     av_freep(index);
+diff --git a/tests/fate/mov-frag-encrypted-seig-kid.mp4 b/tests/fate/mov-frag-encrypted-seig-kid.mp4
+new file mode 100644
+index 0000000000000000000000000000000000000000..87a4057eb40f097cebad8158163e422bfa4c3958
+GIT binary patch
+literal 1263
+zcmaJ=ziSjx5T18uBt?REy2T+Utdb&PjGh+)=@ufILgbqG0|eRJ+r2Egcem_&Ie&p%
+zp%4rI0JX7H8-pMgTE<GjPEbg1Wg$pxB!2UDH@O_aVc&i;-^{)@Z)TQ=+|b;KBi&U*
+z1!BaS#X6_rnHo{?p6YgcMATNjWeFUR;ty*GB0RgY#{fNKd%KbQX$9nQ-z5GDoHxvh
+zJ+n9vIJDb;JVTKlhnBKMg`-MFJ}g(s;d^<Yi5533oL-jg#A<l;A{pd5;}zK51-~QP
+z0mq1sD(Zw#oSw3q4yG_6Q(sjk0mrbge{3~ryQwZ7YO~Y^J*SP%i;Wm@GUzn92`qzq
+zrc4RfT7b%nMI655_nNcy>DqMdY~59H(3(j-`Ma{c4fSTArDm$w@Aofb;{!m?En8~b
+zqvE(X0%jUJu5%V|A00`L7cOl)UZZh(P;i={-VC015T6KikxH?zV<0EYtD(~ZjD?Bv
+zF<pEiM>m%-c|=Xz&_)qWf{Q@8hB+%@G{rq{XUQbSGDwt@g<jIe*ehj`uywYFWgOUd
+zGhYsfX?Al1IH`KUZJ=usi|oqpz<MtJsx&@~>ngCw{PDqQ!GtA#9HXJTG8MHoCq41f
+zbotP#^zFxd0HKUw-Zq%O@$2!VlvKDgq8zu0--G!Hlk#)W?f2;9Ga?TrIU;2o6H1dg
+znP;h(WVHhv!D826?iQq?cM4A8#kDhE#aiPcct`tDULcO|W0k?#LUL!Atm>r}cbjw&
+zwK7h?!@eoqiX|(V&q@7aw0xp|elfhY_T<(3&znDaCaJ1Wk*%le-w%EH^WoE2<HE7m
+lzrJl<efJ!`c@-u;@RR}aevk}yFlA8)VJm>zC3)`i{{TrQvkU+L
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/fate/mov.mak b/tests/fate/mov.mak
+index e467acdafbde86b7e8a9162cd165d520da9bd08e..f587d2a971acd89b6f66ce659041f1e57983433e 100644
+--- a/tests/fate/mov.mak
++++ b/tests/fate/mov.mak
+@@ -18,6 +18,8 @@ FATE_MOV-$(call FRAMEMD5, MOV, H264, FPS_FILTER) += fate-mov-stream-shorter-than
+ 
+ FATE_MOV-$(call FRAMEMD5, MOV, MPEG4) += fate-mov-invalid-elst-entry-count \
+ 
++FATE_MOV_FFMPEG-$(call FRAMEMD5, MOV, MPEG4) += fate-mov-frag-encrypted-seig-kid
++
+ FATE_MOV-$(call FRAMEMD5, MOV, HEVC) += fate-mov-ibi-elst-starts-b \
+            fate-mov-elst-ends-betn-b-and-i \
+ 
+@@ -86,6 +88,9 @@ fate-mov-3elist-encrypted-kid: CMD = framemd5 -decryption_keys 12345678901234567
+ # Fragmented encryption with senc boxes in movie fragments, using the decryption_keys option.
+ fate-mov-frag-encrypted-kid: CMD = framemd5 -decryption_keys abba271e8bcf552bbd2e86a434a9a5d9=12345678901234567890123456789012 -i $(TARGET_SAMPLES)/mov/mov-frag-encrypted.mp4
+ 
++# Fragmented encryption with a zero tenc KID and a fragment-local seig KID.
++fate-mov-frag-encrypted-seig-kid: CMD = framemd5 -decryption_keys 112233445566778899aabbccddeeff00=00112233445566778899aabbccddeeff -i $(SRC_PATH)/tests/fate/mov-frag-encrypted-seig-kid.mp4
++
+ # Full-sample encryption and constant IV using only tenc atom (no senc/saio/saiz), using the decryption_keys option.
+ fate-mov-tenc-only-encrypted-kid: CMD = framemd5 -decryption_keys abba271e8bcf552bbd2e86a434a9a5d9=12345678901234567890123456789012 -i $(TARGET_SAMPLES)/mov/mov-tenc-only-encrypted.mp4
+ 
+diff --git a/tests/ref/fate/mov-frag-encrypted-seig-kid b/tests/ref/fate/mov-frag-encrypted-seig-kid
+new file mode 100644
+index 0000000000000000000000000000000000000000..b13541e8e63cea549b14cea11518ec220a83382e
+--- /dev/null
++++ b/tests/ref/fate/mov-frag-encrypted-seig-kid
+@@ -0,0 +1,10 @@
++#format: frame checksums
++#version: 2
++#hash: MD5
++#tb 0: 1/1
++#media_type 0: video
++#codec_id 0: rawvideo
++#dimensions 0: 16x16
++#sar 0: 1/1
++#stream#, dts,        pts, duration,     size, hash
++0,          0,          0,        1,      384, fa3464237391f22b0123f0d73be7ad16
