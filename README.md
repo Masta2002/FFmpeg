@@ -32,7 +32,9 @@ patches and the four extras give a tree identical with that branch
 (094971146e, 2026-12-27). Without extra 0004 it is 1faf97022d, the FFmpeg of
 the exteplayer3 191 packages. FATE on that state: 6078 of 6079 tests pass,
 only `source` fails (licence header of the AC-4 decoder). The tests of the
-series pass. Extra 0004 came later, FATE and its test were not run with it.
+series pass. Extra 0004 came later: the tests of the series pass with it, FATE
+was not run again. Its own test needs branch `fix/dash-periods-test`
+(c0b92f370e): the manifest of the test has no DASH profile and is not opened.
 
 As commits: branch `archive/9.1-linear` (2bd279a0c3, the series) and
 `archive/9.1-skyjet-extras` (30bed0a613, series + extras).
