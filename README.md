@@ -28,13 +28,14 @@ tools/build_series.py ...       the scripts that cut the 9.0.3 series (see below
 The current series, ported from 9.0.3. Its base is `release/9.1` of FFmpeg at
 e31618adba (55 commits after `n9.1`), where skyjet18/FFmpeg
 `release/9.1-patched` starts. Checked with `tools/check_series.sh`: the 18
-patches and the three extras give a tree identical with that branch
-(1faf97022d), the FFmpeg of the exteplayer3 191 packages. FATE: 6078 of 6079
-tests pass, only `source` fails (licence header of the AC-4 decoder). The
-tests of the series pass.
+patches and the four extras give a tree identical with that branch
+(094971146e, 2026-12-27). Without extra 0004 it is 1faf97022d, the FFmpeg of
+the exteplayer3 191 packages. FATE on that state: 6078 of 6079 tests pass,
+only `source` fails (licence header of the AC-4 decoder). The tests of the
+series pass. Extra 0004 came later, FATE and its test were not run with it.
 
 As commits: branch `archive/9.1-linear` (2bd279a0c3, the series) and
-`archive/9.1-skyjet-extras` (591d5f41cc, series + extras).
+`archive/9.1-skyjet-extras` (30bed0a613, series + extras).
 
 The patches are those of 9.0.3 (table below). These changed; the message of
 each says how it was ported:
@@ -49,9 +50,11 @@ each says how it was ported:
 | 0015-avformat-dashdec | carries three commits of 9.0.3 that 9.1 does not have (910cf68ba2, 5687240bc0, a8b3aaa42f) |
 | 0016-avformat-hls | has the 16 hls.c commits of 9.1 that 9.0.3 lacks; four are not taken or limited, so live playlists behave as with 9.0 |
 | extra-skyjet/0003-avformat-mov-resolve-sample-kids-from-seig-groups | new: skyjet 27fc5cc0df, key ids from the sample groups of a fragmented MP4 |
+| extra-skyjet/0004-avformat-dashdec-update-cenc-metadata-when-loading-periods | new: skyjet 094971146e, PSSH, default key id and keys of the manifest follow the active Period |
 
-Extra 0003 is a fix that OE-A `release/9.0-oe` does not have yet. 0001 and
-0002 are a choice of skyjet18/FFmpeg.
+Extras 0003 and 0004 are fixes that OE-A `release/9.0-oe` does not have yet.
+0004 changes the same file as 0015: put it into 0015 at the next port. 0001
+and 0002 are a choice of skyjet18/FFmpeg.
 
 ### Dry run on newer FFmpeg (2026-12-25)
 
@@ -61,6 +64,9 @@ Extra 0003 is a fix that OE-A `release/9.0-oe` does not have yet. 0001 and
 - `master` cc6e4b4d1c: 10 of 21 apply. Not applying: 0002, 0003, 0005,
   0011-0016 and the extras 0002 and 0003. A later one can fail only because it
   builds on an earlier one.
+
+With extra 0004, 2026-12-28: `release/9.1` 08fe207199 (12 commits newer than
+the base), all 22 patches apply. Not repeated on `n9.1` and `master`.
 
 ## 9.0.3
 
