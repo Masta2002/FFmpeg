@@ -1,0 +1,252 @@
+From c84d04e7b68cde3473d725489910da5ea64414d2 Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Tue, 29 Dec 2026 20:43:52 +0100
+Subject: [PATCH] tests/dash: a live presentation with an advert break
+
+fate-dash-live reloads manifests whose Periods get shorter, lose their
+duration or have a length of 0 for a while. tests/dash_http.py reads such
+a presentation over HTTP from the advert into the programme and checks
+that the audio has no gap.
+
+(cherry picked from commit b78e57bd95f98da4ca20f66617c55040bfb21367)
+---
+ libavformat/tests/dash_http.c | 56 +++++++++++++++++++++
+ libavformat/tests/dash_live.c | 95 +++++++++++++++++++++++++++++++++++
+ tests/dash_http.py            | 24 +++++++++
+ 3 files changed, 175 insertions(+)
+
+diff --git a/libavformat/tests/dash_http.c b/libavformat/tests/dash_http.c
+index 0476b8836d473a8d3c951b4314cf6ad067c0742d..2b2f80cd7b7434380229a46f2dbf66d905941562 100644
+--- a/libavformat/tests/dash_http.c
++++ b/libavformat/tests/dash_http.c
+@@ -370,6 +370,57 @@ static int catalog_refresh_test(AVFormatContext **ps, const char *url)
+     return 0;
+ }
+ 
++/* An advert Period and the programme after it. The first reload has no
++ * duration any more and gives both Periods the same start, the second one
++ * has the right start of the programme. */
++static int ad_break_test(AVFormatContext **ps, const char *url)
++{
++    AVFormatContext *s;
++    DASHContext *c;
++    AVPacket *pkt = av_packet_alloc();
++    int packets = 0, ret;
++    double last = 0;
++
++    av_assert0(pkt);
++    ret = avformat_open_input(ps, url, NULL, NULL);
++    if (ret < 0)
++        goto end;
++    s = *ps;
++    c = s->priv_data;
++    av_assert0(c->is_live && c->multi_period);
++    ret = av_read_frame(s, pkt);
++    if (ret < 0)
++        goto end;
++    av_packet_unref(pkt);
++    for (int step = 0; step < 2; step++) {
++        double until = step ? 8.5 : 3;
++
++        c->playlist_load_time = 0;
++        ret = refresh_manifest(s);
++        printf("reload=%d result=%d\n", step + 1, ret);
++        if (ret < 0)
++            goto end;
++        while (last < until) {
++            double t;
++
++            ret = av_read_frame(s, pkt);
++            if (ret < 0)
++                goto end;
++            t = pkt->pts * av_q2d(s->streams[pkt->stream_index]->time_base);
++            av_packet_unref(pkt);
++            /* no gap: neither in the advert nor on the way out of it */
++            av_assert0(t < last + 0.2);
++            last = FFMAX(last, t);
++            packets++;
++        }
++    }
++    printf("packets=%d last=%.3f result=0\n", packets, last);
++    ret = 0;
++end:
++    av_packet_free(&pkt);
++    return ret;
++}
++
+ static int mixed_codec_refresh_test(AVFormatContext **ps, const char *url)
+ {
+     AVFormatContext *s;
+@@ -1007,6 +1058,11 @@ int main(int argc, char **argv)
+         ret = single_file_period_fallback_test(&s, argv[2]);
+         avformat_close_input(&s);
+         return ret < 0;
++    } else if (!strcmp(argv[1], "ad-break")) {
++        deadline = av_gettime_relative() + 15000000;
++        ret = ad_break_test(&s, argv[2]);
++        avformat_close_input(&s);
++        return ret < 0;
+     } else if (!strcmp(argv[1], "catalog-refresh")) {
+         deadline = av_gettime_relative() + 15000000;
+         ret = catalog_refresh_test(&s, argv[2]);
+diff --git a/libavformat/tests/dash_live.c b/libavformat/tests/dash_live.c
+index 302668a95f7e34fe4397237bd29040813da9596e..aaf218d3d70f0b3d9e8e5c99a9614b9b7600dd92 100644
+--- a/libavformat/tests/dash_live.c
++++ b/libavformat/tests/dash_live.c
+@@ -335,6 +335,100 @@ static void test_live_to_static(void)
+     av_freep(&c.base_url);
+ }
+ 
++/* A live presentation with an advert break. */
++#define PERIOD(attributes) "<Period " attributes ">" MPD_AUDIO("1", "0") "</Period>\n"
++#define AD_MPD(periods) MPD_HEAD("type=\"dynamic\" minimumUpdatePeriod=\"PT4S\"") periods "</MPD>\n"
++
++static int refresh_with(AVFormatContext *s, const char *text)
++{
++    DASHContext *c = s->priv_data;
++
++    c->playlist_load_time = 0;
++    mpd_text = text;
++    return refresh_manifest(s);
++}
++
++/* 1 if an audio packet at this time (in seconds) is dropped */
++static int audio_dropped(AVFormatContext *s, struct representation *audio, int64_t seconds)
++{
++    AVPacket *pkt = av_packet_alloc();
++    int ret;
++
++    av_assert0(pkt);
++    pkt->pts = pkt->dts = seconds * 1000;
++    pkt->duration = 20;
++    ret = multi_period_packet(s, audio, pkt);
++    av_packet_free(&pkt);
++    return ret;
++}
++
++static void test_live_ad_break(void)
++{
++    AVIOInterruptCB interrupt = {.callback = test_interrupt};
++    DASHContext c = {.video_rep_index = -1, .audio_rep_index = -1,
++                     .interrupt_callback = &interrupt, .live_start_time = AV_NOPTS_VALUE};
++    AVFormatContext s = {.priv_data = &c, .io_open = mpd_io_open, .io_close2 = test_io_close,
++                         .url = (char *)"http://localhost/live.mpd"};
++    AVCodecParameters par = {.codec_type = AVMEDIA_TYPE_AUDIO};
++    AVStream stream = {.time_base = {1, 1000}, .codecpar = &par};
++    AVStream *streams[] = {&stream};
++    AVFormatContext sub = {.nb_streams = 1, .streams = streams};
++    struct representation *audio;
++
++    /* the advert Period of 30 s and the one after it, which is read */
++    mpd_text = AD_MPD(PERIOD("id=\"ad\" start=\"PT0S\" duration=\"PT30S\"")
++                      PERIOD("id=\"p1\" start=\"PT30S\""));
++    av_assert0(!parse_manifest(&s, s.url, NULL));
++    av_assert0(c.is_live && c.multi_period && c.n_period_list == 2);
++    FFSWAP(struct representation **, c.audios, c.period_list[1]->audios);
++    FFSWAP(int, c.n_audios, c.period_list[1]->n_audios);
++    av_assert0(c.n_audios == 1);
++    audio = c.audios[0];
++    av_assert0(audio->period_start == 30000 && audio->period_duration == -1);
++    audio->type = AVMEDIA_TYPE_AUDIO;
++    audio->part_checked = audio->part_trusted = 1;
++    audio->ctx = &sub;
++    audio->assoc_stream = streams;
++    audio->nb_assoc_stream = 1;
++
++    /* The advert Period has left the manifest: the Periods without a
++     * duration, and shorter ones, are read all the same. */
++    av_assert0(!refresh_with(&s, AD_MPD(PERIOD("id=\"p1\" start=\"PT30S\"")
++                                        PERIOD("id=\"p2\" start=\"PT40S\""))));
++    av_assert0(c.n_period_list == 2 && audio->period_duration == 10000);
++    av_assert0(!audio_dropped(&s, audio, 39) && audio_dropped(&s, audio, 41));
++    av_assert0(!refresh_with(&s, AD_MPD(PERIOD("id=\"p1\" start=\"PT30S\" duration=\"PT12S\"")
++                                        PERIOD("id=\"p2\" start=\"PT42S\""))));
++    av_assert0(audio->period_duration == 12000);
++    av_assert0(!audio_dropped(&s, audio, 41) && audio_dropped(&s, audio, 43));
++
++    /* The next Period has the start of the one that is read: that one has
++     * no known end, its audio stays. */
++    av_assert0(!refresh_with(&s, AD_MPD(PERIOD("id=\"p1\" start=\"PT30S\"")
++                                        PERIOD("id=\"p2\" start=\"PT30S\""))));
++    av_assert0(audio->period_duration == -1);
++    av_assert0(!audio_dropped(&s, audio, 31) && !audio_dropped(&s, audio, 43));
++
++    /* the same with a length of 0 in the manifest itself */
++    av_assert0(!refresh_with(&s, AD_MPD(PERIOD("id=\"p1\" start=\"PT30S\" duration=\"PT0S\"")
++                                        PERIOD("id=\"p2\" start=\"PT30S\""))));
++    av_assert0(audio->period_duration == 0);
++    av_assert0(!audio_dropped(&s, audio, 31));
++
++    /* the end is known again */
++    av_assert0(!refresh_with(&s, AD_MPD(PERIOD("id=\"p1\" start=\"PT30S\"")
++                                        PERIOD("id=\"p2\" start=\"PT50S\""))));
++    av_assert0(audio->period_duration == 20000);
++    av_assert0(!audio_dropped(&s, audio, 49) && audio_dropped(&s, audio, 51));
++
++    audio->ctx = NULL;
++    audio->assoc_stream = NULL;
++    audio->nb_assoc_stream = 0;
++    free_audio_list(&c);
++    free_period_list(&c.period_list, &c.n_period_list);
++    av_freep(&c.base_url);
++}
++
+ int main(void)
+ {
+     test_seek();
+@@ -343,5 +437,6 @@ int main(void)
+     test_duration_live_start();
+     test_subtitle_discard();
+     test_live_to_static();
++    test_live_ad_break();
+     return 0;
+ }
+diff --git a/tests/dash_http.py b/tests/dash_http.py
+index 4e60ef14db450bca75745a00591283cc491951a1..9ddf45d36409e8a49c8479fc3b2c979a6f0a3540 100644
+--- a/tests/dash_http.py
++++ b/tests/dash_http.py
+@@ -1046,6 +1046,25 @@ def main():
+         live6.set("type", "static")
+         live6.set("mediaPresentationDuration", "PT2S")
+         live_catalogs = [ET.tostring(m) for m in (live0, live1, live1, live3, live4, live5, live6)]
++        ad_versions = []
++        for ad, programme in (({"start": "PT0S", "duration": "PT8S"}, "PT8S"),
++                              ({"start": "PT0S"}, "PT0S"), ({"start": "PT0S"}, "PT8S")):
++            ad_mpd = ET.parse(root / "static.mpd").getroot()
++            for name in ("startover", "timeShiftBufferDepth", "minimumUpdatePeriod"):
++                ad_mpd.set(name, live0.get(name))
++            ad_mpd.set("type", "dynamic")
++            ad_mpd.set("availabilityStartTime",
++                       time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60)))
++            ad_mpd.attrib.pop("mediaPresentationDuration", None)
++            first = ad_mpd.find("d:Period", ns)
++            second = ET.fromstring(ET.tostring(first))
++            for name in ("start", "duration"):
++                first.attrib.pop(name, None)
++                second.attrib.pop(name, None)
++            first.attrib.update(ad, id="ad")
++            second.attrib.update(start=programme, id="programme")
++            ad_mpd.append(second)
++            ad_versions.append(ET.tostring(ad_mpd))
+         single = ET.parse(root / "single.mpd").getroot()
+         for representation in single.findall(".//d:Representation", ns):
+             segments = representation.find("d:SegmentList", ns)
+@@ -1102,6 +1121,8 @@ def main():
+                     payload = initial if attempts[self.path] == 1 else rotated
+                 elif self.path == "/catalog-live.mpd":
+                     payload = live_catalogs[min(attempts[self.path] - 1, len(live_catalogs) - 1)]
++                elif self.path == "/ad-break.mpd":
++                    payload = ad_versions[min(attempts[self.path] - 1, len(ad_versions) - 1)]
+                 elif self.path == "/mixed-codec-live.mpd":
+                     payload = mixed_versions[min(attempts[self.path] - 1, 1)]
+                 else:
+@@ -1154,6 +1175,9 @@ def main():
+             assert "result=0" in output and attempts["/mixed-codec-live.mpd"] >= 4, output
+             assert attempts["/live-mixed-ac3.mp4"] and not attempts["/live-mixed-cs.mp4"], requests
+             print("PASS DASH mixed-codec live refresh: no early catalog, correct transition, stable repeat")
++            output = run(args.driver, "ad-break", base + "/ad-break.mpd")
++            assert "result=0" in output and "last=8." in output, output
++            print("PASS DASH live advert break: audio without a gap, reloads with other Period lengths")
+             output = run(args.driver, "catalog-refresh", base + "/catalog-live.mpd")
+             assert "result=0" in output, output
+             assert not attempts["/catalog-cs-low.mp4"] and not attempts["/catalog-pt.mp4"], requests

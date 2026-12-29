@@ -28,16 +28,17 @@ tools/build_series.py ...       the scripts that cut the 9.0.3 series (see below
 The current series, ported from 9.0.3. Its base is `release/9.1` of FFmpeg at
 e31618adba (55 commits after `n9.1`), where skyjet18/FFmpeg
 `release/9.1-patched` starts. Checked with `tools/check_series.sh`: the 18
-patches and the four extras give a tree identical with that branch
-(094971146e, 2026-12-27). Without extra 0004 it is 1faf97022d, the FFmpeg of
+patches and the extras 0001-0007 give a tree identical with that branch
+(b209e96f24, 2026-12-29); with 0008 and 0009 it is branch
+`fix/dash-live-ad-breaks` of this repository (b78e57bd95), which
+skyjet18/FFmpeg does not have yet. With the extras 0001-0003 only it is 1faf97022d, the FFmpeg of
 the exteplayer3 191 packages. FATE on that state: 6078 of 6079 tests pass,
 only `source` fails (licence header of the AC-4 decoder). The tests of the
-series pass. Extra 0004 came later: the tests of the series pass with it, FATE
-was not run again. Its own test needs branch `fix/dash-periods-test`
-(c0b92f370e): the manifest of the test has no DASH profile and is not opened.
+series pass. Extras 0004-0009 came later: the tests of the series pass with
+them, FATE was not run again. The test of 0004 needs 0005.
 
 As commits: branch `archive/9.1-linear` (2bd279a0c3, the series) and
-`archive/9.1-skyjet-extras` (30bed0a613, series + extras).
+`archive/9.1-skyjet-extras` (c84d04e7b6, series + extras).
 
 The patches are those of 9.0.3 (table below). These changed; the message of
 each says how it was ported:
@@ -53,10 +54,14 @@ each says how it was ported:
 | 0016-avformat-hls | has the 16 hls.c commits of 9.1 that 9.0.3 lacks; four are not taken or limited, so live playlists behave as with 9.0 |
 | extra-skyjet/0003-avformat-mov-resolve-sample-kids-from-seig-groups | new: skyjet 27fc5cc0df, key ids from the sample groups of a fragmented MP4 |
 | extra-skyjet/0004-avformat-dashdec-update-cenc-metadata-when-loading-periods | new: skyjet 094971146e, PSSH, default key id and keys of the manifest follow the active Period |
+| extra-skyjet/0005-tests-dash-http-the-manifest-with-periods-needs-a-dash-profi | new: skyjet ebcf346dc0, test only |
+| extra-skyjet/0006-avformat-dashdec-reconcile-streams-across-dash-periods | new: skyjet 322a227732, Periods with other codecs or tracks |
+| extra-skyjet/0007-avformat-dashdec-let-the-demuxer-seek-in-the-only-file-of-a | new: skyjet b209e96f24, a SegmentList with one file |
+| extra-skyjet/0008-avformat-dashdec-fix-two-live-multi-period-failures-at-adver | new, not at skyjet: live DASH, audio and playback at advert breaks (OE-A has it as recipe patch dash-period-audio.patch) |
+| extra-skyjet/0009-tests-dash-a-live-presentation-with-an-advert-break | new, not at skyjet: tests for 0008 |
 
-Extras 0003 and 0004 are fixes that OE-A `release/9.0-oe` does not have yet.
-0004 changes the same file as 0015: put it into 0015 at the next port. 0001
-and 0002 are a choice of skyjet18/FFmpeg.
+OE-A `release/9.0-oe` has 0003-0007 since 2026-12-29 (ee458eb2fd). 0004-0009
+change the files of 0015: put them into 0015 at the next port. 0001 and 0002 are a choice of skyjet18/FFmpeg.
 
 ### Dry run on newer FFmpeg (2026-12-25)
 
@@ -68,7 +73,9 @@ and 0002 are a choice of skyjet18/FFmpeg.
   builds on an earlier one.
 
 With extra 0004, 2026-12-28: `release/9.1` 08fe207199 (12 commits newer than
-the base), all 22 patches apply. Not repeated on `n9.1` and `master`.
+the base), all 22 patches apply. With extras 0005-0009, 2026-12-29:
+`release/9.1` 8cae55430e (13 commits newer), all 27 patches apply. Not repeated
+on `n9.1` and `master`.
 
 ## 9.0.3
 

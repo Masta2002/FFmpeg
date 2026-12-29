@@ -1,0 +1,48 @@
+From 0eb743bad87242b7ad3052cd69dd7cbb59163385 Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Tue, 29 Dec 2026 11:23:24 +0100
+Subject: [PATCH] avformat/dashdec: let the demuxer seek in the only file of a
+ SegmentList
+
+The segment was opened as a stream that cannot seek, while the demuxer and
+dash_seek() take a single file as seekable. A file whose index is at the end
+could not be read, unless it was small enough to stay in the I/O buffer.
+
+The files of the seek test are larger than that buffer now.
+
+(cherry picked from commit b209e96f24187592fcb585ac50cf441f15e06016)
+---
+ libavformat/dashdec.c | 4 ++++
+ tests/dash_http.py    | 4 +++-
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/libavformat/dashdec.c b/libavformat/dashdec.c
+index c10d09da817d014247ceb73b7443649d502f1a8e..606cada40891c5724c5206b759bfc53e6c1371b7 100644
+--- a/libavformat/dashdec.c
++++ b/libavformat/dashdec.c
+@@ -1553,6 +1553,10 @@ static int parse_manifest_representation(AVFormatContext *s, const char *url,
+                 goto free;
+             fragmenturl_node = xmlNextElementSibling(fragmenturl_node);
+         }
++        /* a single file is read by its demuxer like one from a BaseURL, which
++         * may have to seek in it (the index at the end, dash_seek()) */
++        if (rep->n_fragments == 1 && !rep->init_section && !c->is_live)
++            rep->fragments[0]->seekable = 1;
+ 
+         fragment_timeline_node = find_child_node_by_name(adaptionset_segmentlist_node, "SegmentTimeline");
+         if (!fragment_timeline_node)
+diff --git a/tests/dash_http.py b/tests/dash_http.py
+index 1227c1cee49dc48cb00aea13542e2e524717cb17..4e60ef14db450bca75745a00591283cc491951a1 100644
+--- a/tests/dash_http.py
++++ b/tests/dash_http.py
+@@ -757,7 +757,9 @@ def main():
+             name = f"seek-single-period-{number}.mp4"
+             run(args.ffmpeg, "-y", "-stream_loop", "-1", "-f", "s16le",
+                 "-ar", "48000", "-ac", "2", "-i", str(audio), "-t", str(duration),
+-                "-c:a", "aac", str(root / name))
++                # larger than the network I/O buffer (256 KB), which would hide a
++                # file that is opened without seeking
++                "-c:a", "aac", "-b:a", "320k", str(root / name))
+             period = ET.SubElement(period_seek, f"{{{ns['d']}}}Period",
+                                    start=f"PT{start}S", duration=f"PT{duration}S")
+             adaptation = ET.SubElement(period, f"{{{ns['d']}}}AdaptationSet",

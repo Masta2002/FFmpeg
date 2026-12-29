@@ -1,0 +1,27 @@
+From b059b0e4576ff19b24b3d545a4b90795b1fca5be Mon Sep 17 00:00:00 2001
+From: Masta2002 <Masta2002@gmx.net>
+Date: Mon, 28 Dec 2026 10:53:46 +0100
+Subject: [PATCH] tests/dash_http: the manifest with periods needs a DASH
+ profile
+
+dash_probe() recognizes a manifest by its profile. Without one the input was
+not opened (Invalid data found when processing input) and none of the checks
+of the periods ran.
+
+(cherry picked from commit ebcf346dc014d62b48b9f5e78715dd771a3b4a30)
+---
+ tests/dash_http.py | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/tests/dash_http.py b/tests/dash_http.py
+index b9d86d1b5a2b4e2698c2dab080cd89b522d263d3..4dc71382189c0f23a0b983d1bef33d25ea343f57 100644
+--- a/tests/dash_http.py
++++ b/tests/dash_http.py
+@@ -269,6 +269,7 @@ def check_cenc_key_request(ffmpeg, top):
+         period_kids = [kid_a, kid_b, "0" * 32]
+         period_boxes = [wv_box, pr_box, b""]
+         periods_mpd = ET.Element(f"{{{ns['d']}}}MPD", type="static",
++                                 profiles="urn:mpeg:dash:profile:isoff-on-demand:2011",
+                                  mediaPresentationDuration="PT16S", minBufferTime="PT1S")
+         ET.SubElement(periods_mpd, f"{{{ns['d']}}}cenc_decryption_key_url").text = key_url
+         for index, name in enumerate(("clear-a", "a", "b", "c")):
