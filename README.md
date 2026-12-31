@@ -28,9 +28,8 @@ tools/build_series.py ...       the scripts that cut the 9.0.3 series (see below
 The current series, ported from 9.0.3. Its base is `release/9.1` of FFmpeg at
 e31618adba (55 commits after `n9.1`), where skyjet18/FFmpeg
 `release/9.1-patched` starts. Checked with `tools/check_series.sh`: the 18
-patches and the extras 0001-0009 give a tree identical with that branch
-(9fca7d42e0, 2026-12-30); with 0010 it is branch `sync/h264-10bit-neon` of
-this repository, which skyjet18/FFmpeg does not have yet. With the extras 0001-0003 only it is 1faf97022d, the FFmpeg of
+patches and the extras 0001-0010 give a tree identical with that branch
+(5dcf2ed17d, 2026-12-31). With the extras 0001-0003 only it is 1faf97022d, the FFmpeg of
 the exteplayer3 191 packages. FATE on that state: 6078 of 6079 tests pass,
 only `source` fails (licence header of the AC-4 decoder). The tests of the
 series pass. Extras 0004-0009 came later: the tests of the series pass with
@@ -58,7 +57,7 @@ each says how it was ported:
 | extra-skyjet/0007-avformat-dashdec-let-the-demuxer-seek-in-the-only-file-of-a | new: skyjet b209e96f24, a SegmentList with one file |
 | extra-skyjet/0008-avformat-dashdec-fix-two-live-multi-period-failures-at-adver | new: skyjet 6f8067e9d8, live DASH, audio and playback at advert breaks (OE-A has it as recipe patch dash-period-audio.patch) |
 | extra-skyjet/0009-tests-dash-a-live-presentation-with-an-advert-break | new: skyjet 9fca7d42e0, tests for 0008 |
-| extra-skyjet/0010-arm-h-264-motion-compensation-with-9-and-10-bits-by-neon | new, not at skyjet: OE-A c88f5cae9d (`release/9.0-oe`). Only built when the compiler has NEON switched on by default (`HAVE_INTRINSICS_NEON`), so not in the exteplayer3 packages of skyjet18, which are built with `--disable-neon` |
+| extra-skyjet/0010-arm-h-264-motion-compensation-with-9-and-10-bits-by-neon | new: skyjet 5dcf2ed17d, OE-A c88f5cae9d (`release/9.0-oe`). Only built when the compiler has NEON switched on by default (`HAVE_INTRINSICS_NEON`) |
 
 OE-A `release/9.0-oe` has 0003-0007 since 2026-12-29 (ee458eb2fd). 0004-0009
 change the files of 0015: put them into 0015 at the next port. 0010 stays a
