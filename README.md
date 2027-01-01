@@ -28,8 +28,8 @@ tools/build_series.py ...       the scripts that cut the 9.0.3 series (see below
 The current series, ported from 9.0.3. Its base is `release/9.1` of FFmpeg at
 e31618adba (55 commits after `n9.1`), where skyjet18/FFmpeg
 `release/9.1-patched` starts. Checked with `tools/check_series.sh`: the 18
-patches and the extras 0001-0010 give a tree identical with that branch
-(5dcf2ed17d, 2026-12-31); 0011 comes on top. With the extras 0001-0003 only it is 1faf97022d, the FFmpeg of
+patches and the extras 0001-0011 give a tree identical with that branch
+(070a6dc521, 2027-01-01). With the extras 0001-0003 only it is 1faf97022d, the FFmpeg of
 the exteplayer3 191 packages. FATE on that state: 6078 of 6079 tests pass,
 only `source` fails (licence header of the AC-4 decoder). The tests of the
 series pass. Extras 0004-0009 came later: the tests of the series pass with
@@ -58,7 +58,7 @@ each says how it was ported:
 | extra-skyjet/0008-avformat-dashdec-fix-two-live-multi-period-failures-at-adver | new: skyjet 6f8067e9d8, live DASH, audio and playback at advert breaks (OE-A has it as recipe patch dash-period-audio.patch) |
 | extra-skyjet/0009-tests-dash-a-live-presentation-with-an-advert-break | new: skyjet 9fca7d42e0, tests for 0008 |
 | extra-skyjet/0010-arm-h-264-motion-compensation-with-9-and-10-bits-by-neon | new: skyjet 5dcf2ed17d, OE-A c88f5cae9d (`release/9.0-oe`). Only built when the compiler has NEON switched on by default (`HAVE_INTRINSICS_NEON`) |
-| extra-skyjet/0011-avformat-dashdec-option-to-open-only-the-selected-representa | new, not at skyjet: option `dash_open_on_demand`, off by default (OE-A has it as recipe patch dash-open-on-demand.patch, core c9deb67d2b). Branch `feature/dash-open-on-demand` of this repository |
+| extra-skyjet/0011-avformat-dashdec-option-to-open-only-the-selected-representa | new: skyjet 070a6dc521, option `dash_open_on_demand`, off by default (OE-A has it as recipe patch dash-open-on-demand.patch, core c9deb67d2b). Used by exteplayer3 b04125b5 |
 
 OE-A `release/9.0-oe` has 0003-0007 since 2026-12-29 (ee458eb2fd). 0004-0009 and 0011
 change the files of 0015: put them into 0015 at the next port. 0010 stays a
