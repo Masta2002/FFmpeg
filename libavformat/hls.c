@@ -3570,8 +3570,12 @@ static int set_stream_info_from_input_stream(AVStream *st, struct playlist *pls,
     else
         avpriv_set_pts_info(st, ist->pts_wrap_bits, ist->time_base.num, ist->time_base.den);
 
-    // add the dispositions of the subdemuxer stream to the rendition ones
-    st->disposition |= ist->disposition;
+    /* Add the dispositions of the subdemuxer stream to the rendition ones.
+     * Not "default" for an audio rendition: every fMP4 file with a single
+     * track has it, DEFAULT=YES of the master playlist would mean nothing. */
+    st->disposition |= ist->disposition &
+        ~(pls->n_renditions > 0 && pls->renditions[0]->type == AVMEDIA_TYPE_AUDIO ?
+          AV_DISPOSITION_DEFAULT : 0);
 
     av_dict_copy(&st->metadata, ist->metadata, 0);
 
