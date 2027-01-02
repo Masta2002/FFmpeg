@@ -656,6 +656,13 @@ audio and subtitle renditions belonging to the selected variant remain available
 Open only default audio renditions in groups declaring a default. Groups without
 a default retain all renditions. Disabled by default.
 
+@item hls_open_on_demand
+List the audio renditions from the master playlist without opening them, if the
+@code{CODECS} attribute of the variants names their codec. Their streams start
+with @code{AVDISCARD_ALL} and have the metadata entry @code{hls_on_demand}; a
+stream is opened with the first read after the caller has selected it. Codec
+parameters are assumed until then. Disabled by default.
+
 @item live_start_index
 segment index to start live streams at (negative values are from the end).
 If not set, live streams start at -3 and unfinished EVENT playlists start at

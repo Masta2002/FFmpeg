@@ -43,6 +43,7 @@
 #include "libavutil/uuid.h"
 #include "libavutil/tree.h"
 #include "avformat.h"
+#include "avformat_internal.h"
 #include "demux.h"
 #include "internal.h"
 #include "avio_internal.h"
@@ -58,6 +59,8 @@
 
 #define MAX_FIELD_LEN 64
 #define MAX_CHARACTERISTICS_LEN 512
+#define MAX_CODECS_LEN 512
+#define MAX_OPEN_FAILURES 5
 
 #define MPEG_TIME_BASE 90000
 #define MPEG_TIME_BASE_Q (AVRational){1, MPEG_TIME_BASE}
@@ -172,6 +175,13 @@ struct playlist {
     /* left out by hls_quality_mode / hls_audio_default_only: the playlist is
      * never loaded and has no demuxer and no streams */
     int excluded;
+    /* hls_open_on_demand: an audio rendition that is listed from the master
+     * playlist. Its playlist and its demuxer are opened with the first read
+     * after the caller has selected its stream. open_failures counts the
+     * tries that failed, open_retry_time is when the next one is due. */
+    int on_demand;
+    int open_failures;
+    int64_t open_retry_time;
     int64_t cur_seq_no;
     int64_t last_seq_no;
     /* #EXT-X-DISCONTINUITY: has_discontinuity is set once the playlist has
@@ -318,6 +328,7 @@ struct rendition {
     struct rendition_group *group;
     char language[MAX_FIELD_LEN];
     char name[MAX_FIELD_LEN];
+    char channels[MAX_FIELD_LEN];
     int disposition;
 };
 
@@ -331,6 +342,8 @@ struct variant {
     char audio_group[MAX_FIELD_LEN];
     char video_group[MAX_FIELD_LEN];
     char subtitles_group[MAX_FIELD_LEN];
+
+    char codecs[MAX_CODECS_LEN];
 };
 
 /*
@@ -410,6 +423,7 @@ typedef struct HLSContext {
     HLSCryptoContext  crypto_ctx;
     int hls_quality_mode;
     int hls_audio_default_only;
+    int hls_open_on_demand;
     /* playing position of the audio/video playlists on the timeline of
      * c->first_timestamp (subtitle packets left out) */
     int64_t av_timestamp;
@@ -585,6 +599,7 @@ struct variant_info {
     char audio[MAX_FIELD_LEN];
     char video[MAX_FIELD_LEN];
     char subtitles[MAX_FIELD_LEN];
+    char codecs[MAX_CODECS_LEN];
 };
 
 static struct variant *new_variant(HLSContext *c, struct variant_info *info,
@@ -606,6 +621,7 @@ static struct variant *new_variant(HLSContext *c, struct variant_info *info,
         strcpy(var->audio_group, info->audio);
         strcpy(var->video_group, info->video);
         strcpy(var->subtitles_group, info->subtitles);
+        strcpy(var->codecs, info->codecs);
     }
 
     dynarray_add(&c->variants, &c->n_variants, var);
@@ -629,6 +645,9 @@ static void handle_variant_args(void *context, const char *key,
     } else if (!strncmp(key, "SUBTITLES=", key_len)) {
         *dest     =        info->subtitles;
         *dest_len = sizeof(info->subtitles);
+    } else if (!strncmp(key, "CODECS=", key_len)) {
+        *dest     =        info->codecs;
+        *dest_len = sizeof(info->codecs);
     }
 }
 
@@ -853,6 +872,7 @@ struct rendition_info {
     char defaultr[4];
     char forced[4];
     char characteristics[MAX_CHARACTERISTICS_LEN];
+    char channels[MAX_FIELD_LEN];
 };
 
 static int cmp_rendition_group(const void *a, const void *b)
@@ -949,6 +969,7 @@ static int new_rendition(HLSContext *c, struct rendition_info *info,
     rend->group = group;
     strcpy(rend->language, info->language);
     strcpy(rend->name, info->name);
+    strcpy(rend->channels, info->channels);
 
     /* add the playlist if this is an external rendition */
     if (info->uri[0]) {
@@ -1035,6 +1056,9 @@ static void handle_rendition_args(void *vinfo, const char *key,
     } else if (!strncmp(key, "CHARACTERISTICS=", key_len)) {
         *dest     =        info->characteristics;
         *dest_len = sizeof(info->characteristics);
+    } else if (!strncmp(key, "CHANNELS=", key_len)) {
+        *dest     =        info->channels;
+        *dest_len = sizeof(info->channels);
     }
     /*
      * ignored:
@@ -2617,7 +2641,7 @@ static int playlist_needed(struct playlist *pls)
     int first_st;
 
     /* If there is no context or streams yet, the playlist is needed */
-    if ((!pls->ctx || !pls->n_associated_streams) && !pls->is_subtitle)
+    if ((!pls->ctx || !pls->n_associated_streams) && !pls->is_subtitle && !pls->on_demand)
         return 1;
 
     /* check if any of the streams in the playlist are needed */
@@ -3838,6 +3862,143 @@ static void preselect_playlists(HLSContext *c)
     }
 }
 
+/* The only audio codec a CODECS attribute names, AV_CODEC_ID_NONE if it names
+ * none, more than one or one that is not known for sure from the name. */
+static enum AVCodecID listed_audio_codec(const char *codecs, int *profile)
+{
+    enum AVCodecID found = AV_CODEC_ID_NONE;
+
+    *profile = AV_PROFILE_UNKNOWN;
+    while (*codecs) {
+        enum AVCodecID id = AV_CODEC_ID_NONE;
+        size_t len;
+
+        codecs += strspn(codecs, ", ");
+        len = strcspn(codecs, ", ");
+        if (!len)
+            break;
+        if (len > 8 && !av_strncasecmp(codecs, "mp4a.40.", 8)) {
+            int object_type = atoi(codecs + 8);
+            if (object_type <= 0 || object_type == 34) /* MP3 */
+                return AV_CODEC_ID_NONE;
+            id = AV_CODEC_ID_AAC;
+            *profile = object_type - 1;
+        } else if (len == 4 && !av_strncasecmp(codecs, "ac-3", 4)) {
+            id = AV_CODEC_ID_AC3;
+        } else if (len == 4 && !av_strncasecmp(codecs, "ec-3", 4)) {
+            id = AV_CODEC_ID_EAC3;
+        } else if (av_strncasecmp(codecs, "avc", 3)  && av_strncasecmp(codecs, "hvc1", 4) &&
+                   av_strncasecmp(codecs, "hev1", 4) && av_strncasecmp(codecs, "dvh", 3)  &&
+                   av_strncasecmp(codecs, "av01", 4) && av_strncasecmp(codecs, "vp09", 4) &&
+                   av_strncasecmp(codecs, "mp4v", 4) &&
+                   av_strncasecmp(codecs, "stpp", 4) && av_strncasecmp(codecs, "wvtt", 4)) {
+            return AV_CODEC_ID_NONE;
+        }
+        if (id != AV_CODEC_ID_NONE) {
+            if (found != AV_CODEC_ID_NONE)
+                return AV_CODEC_ID_NONE;
+            found = id;
+        }
+        codecs += len;
+    }
+    return found;
+}
+
+/* The codec of an audio rendition playlist by the variants that use its
+ * groups, AV_CODEC_ID_NONE if they do not agree. */
+static enum AVCodecID rendition_codec(HLSContext *c, struct playlist *pls, int *profile)
+{
+    enum AVCodecID found = AV_CODEC_ID_NONE;
+
+    for (int i = 0; i < c->n_variants; i++) {
+        struct variant *var = c->variants[i];
+        enum AVCodecID id;
+        int prof, used = 0;
+
+        if (var->playlists[0] == pls)
+            return AV_CODEC_ID_NONE; /* an audio only variant plays it as well */
+        if (var->playlists[0]->excluded)
+            continue;
+        for (int j = 0; j < pls->n_renditions; j++)
+            used |= !strcmp(pls->renditions[j]->group->id, var->audio_group);
+        if (!used)
+            continue;
+        id = listed_audio_codec(var->codecs, &prof);
+        if (id == AV_CODEC_ID_NONE || (found != AV_CODEC_ID_NONE && (id != found || prof != *profile)))
+            return AV_CODEC_ID_NONE;
+        found = id;
+        *profile = prof;
+    }
+    return found;
+}
+
+/* hls_open_on_demand: which audio renditions are listed only? With a single
+ * one nothing is gained, it is opened as before. */
+static void list_audio_renditions(HLSContext *c)
+{
+    int count = 0;
+
+    for (int i = 0; i < c->n_playlists; i++) {
+        struct playlist *pls = c->playlists[i];
+        int audio = pls->n_renditions > 0, profile;
+
+        pls->on_demand = 0;
+        for (int j = 0; j < pls->n_renditions; j++)
+            audio &= pls->renditions[j]->type == AVMEDIA_TYPE_AUDIO;
+        if (c->hls_open_on_demand && audio && !pls->excluded &&
+            rendition_codec(c, pls, &profile) != AV_CODEC_ID_NONE) {
+            pls->on_demand = 1;
+            count++;
+        }
+    }
+    if (count == 1)
+        for (int i = 0; i < c->n_playlists; i++)
+            c->playlists[i]->on_demand = 0;
+}
+
+/* The stream of an audio rendition made from the master playlist, discarded
+ * until the caller selects it. The playlist does not tell the sample rate:
+ * 48 kHz is assumed until the first segment is read. Until then the stream
+ * has the metadata entry "hls_on_demand". */
+static int add_listed_audio_stream(AVFormatContext *s, struct playlist *pls)
+{
+    HLSContext *c = s->priv_data;
+    AVStream *st = avformat_new_stream(s, NULL);
+    const char *channels = pls->renditions[0]->channels;
+    struct hls_stream entry;
+    int count = atoi(channels), profile;
+
+    if (!st)
+        return AVERROR(ENOMEM);
+    st->id = pls->index;
+    st->codecpar->codec_type  = AVMEDIA_TYPE_AUDIO;
+    st->codecpar->codec_id    = rendition_codec(c, pls, &profile);
+    st->codecpar->profile     = profile;
+    st->codecpar->sample_rate = 48000;
+    if (st->codecpar->codec_id == AV_CODEC_ID_EAC3 && strstr(channels, "/JOC")) {
+        /* the number of objects, not of channels */
+        st->codecpar->profile = AV_PROFILE_EAC3_DDP_ATMOS;
+        count = 6;
+    }
+    av_channel_layout_default(&st->codecpar->ch_layout, count > 0 && count <= 8 ? count : 2);
+    st->discard = AVDISCARD_ALL;
+    avpriv_set_pts_info(st, 33, 1, MPEG_TIME_BASE);
+    /* the id is the one of the segment demuxer, not known yet */
+    entry = (struct hls_stream){ .stream = st, .id = -1 };
+    if (!av_dynarray2_add((void **)&pls->associated_streams,
+                          &pls->n_associated_streams, sizeof(entry),
+                          (const uint8_t *)&entry))
+        return AVERROR(ENOMEM);
+    pls->main_streams = av_malloc(sizeof(*pls->main_streams));
+    if (!pls->main_streams)
+        return AVERROR(ENOMEM);
+    pls->main_streams[0] = st;
+    pls->n_main_streams  = 1;
+    add_stream_to_programs(s, pls, st);
+    add_metadata_from_renditions(s, pls, AVMEDIA_TYPE_AUDIO);
+    return av_dict_set(&st->metadata, "hls_on_demand", "1", 0);
+}
+
 static int alloc_playlist_context(AVFormatContext *s, struct playlist *pls)
 {
     if (!(pls->ctx = avformat_alloc_context()))
@@ -4012,14 +4173,27 @@ static int open_playlist_demuxer(AVFormatContext *s, struct playlist *pls)
         if (seg && seg->key_type == KEY_SAMPLE_AES && pls->audio_setup_info.setup_data_length > 0 &&
             pls->ctx->nb_streams == 1)
             ret = ff_hls_senc_parse_audio_setup_info(pls->ctx->streams[0], &pls->audio_setup_info);
-        else
+        else {
+            /* A listed rendition has one known codec. During playback the
+             * others wait for this, and close to the end of a live window
+             * the default would wait for segments that do not exist yet. */
+            if (pls->on_demand)
+                pls->ctx->max_analyze_duration = FFMIN(pls->ctx->max_analyze_duration, AV_TIME_BASE / 2);
             ret = avformat_find_stream_info(pls->ctx, NULL);
+        }
 
         if (ret < 0)
             return ret;
     }
 
     pls->has_noheader_flag = !!(pls->ctx->ctx_flags & AVFMTCTX_NOHEADER);
+
+    /* A listed stream stands for the first audio stream of the segments. */
+    for (unsigned i = 0; pls->on_demand && i < pls->ctx->nb_streams; i++)
+        if (pls->ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+            pls->associated_streams[0].id = pls->ctx->streams[i]->id;
+            break;
+        }
 
     /* Create new AVStreams for each stream in this playlist */
     ret = update_streams_from_subdemuxer(s, pls);
@@ -4091,13 +4265,14 @@ static int hls_read_header(AVFormatContext *s)
         return AVERROR_EOF;
     }
     preselect_playlists(c);
+    list_audio_renditions(c);
     /* If the playlist only contained playlists (Master Playlist),
      * parse each individual playlist. */
     if (c->n_playlists > 1 || c->playlists[0]->n_segments == 0) {
         for (i = 0; i < c->n_playlists; i++) {
             struct playlist *pls = c->playlists[i];
             /* subtitle renditions are loaded when they are selected */
-            if (pls->excluded || pls->is_subtitle)
+            if (pls->excluded || pls->is_subtitle || pls->on_demand)
                 continue;
             pls->m3u8_hold_counters = 0;
             if ((ret = parse_playlist(c, pls->url, pls, NULL)) < 0) {
@@ -4178,6 +4353,14 @@ static int hls_read_header(AVFormatContext *s)
 
         if (pls->excluded)
             continue;
+
+        if (pls->on_demand) {
+            pls->index  = i;
+            pls->parent = s;
+            if ((ret = add_listed_audio_stream(s, pls)) < 0)
+                return ret;
+            continue;
+        }
 
         if (pls->is_subtitle) {
             /* neither playlist nor segment are loaded until it is selected
@@ -4262,6 +4445,76 @@ static void reset_playlist(struct playlist *pls)
     pls->init_sec_resend = 1;
 }
 
+/* Load the playlist of a listed audio rendition and open its demuxer where
+ * the others are read. */
+static int open_listed_playlist(AVFormatContext *s, struct playlist *pls, int first)
+{
+    HLSContext *c = s->priv_data;
+    AVStream *st = pls->main_streams[0];
+    FFStream *sti = ffstream(st);
+    AVRational time_base = st->time_base;
+    int ret;
+
+    pls->m3u8_hold_counters = 0;
+    if ((ret = parse_playlist(c, pls->url, pls, NULL)) < 0)
+        return ret;
+    if (!pls->n_segments)
+        return AVERROR_INVALIDDATA;
+    pls->cur_seq_no = select_cur_seq_no(c, pls);
+    /* The live window can have moved by a segment since the others were
+     * opened, or not yet: start on the same one. */
+    for (int i = 0; first && !pls->finished && i < c->n_playlists; i++) {
+        struct playlist *other = c->playlists[i];
+        int64_t seq_no = other->first_read_seq_no;
+
+        if (other == pls || !other->needed || other->is_subtitle || seq_no < 0)
+            continue;
+        if (FFABS(seq_no - pls->cur_seq_no) == 1 && seq_no >= pls->start_seq_no &&
+            seq_no < pls->start_seq_no + pls->n_segments)
+            pls->cur_seq_no = seq_no;
+        break;
+    }
+    pls->last_seq_no = pls->cur_seq_no;
+    discontinuity_select(c, pls, !first);
+    /* what a try that failed has left */
+    av_freep(&pls->pb.pub.buffer);
+    pls->cur_init_section = NULL;
+    /* so that the stream takes what the demuxer says */
+    pls->n_main_streams = 0;
+    if ((ret = alloc_playlist_context(s, pls)) >= 0)
+        ret = open_playlist_demuxer(s, pls);
+    if (ret >= 0 && !pls->n_main_streams)
+        ret = AVERROR_INVALIDDATA;
+    if (ret < 0) {
+        AVStream **streams = av_realloc_array(pls->main_streams, 1, sizeof(*streams));
+
+        if (!streams)
+            return AVERROR(ENOMEM);
+        avformat_close_input(&pls->ctx);
+        pls->main_streams    = streams;
+        pls->main_streams[0] = st;
+        pls->n_main_streams  = 1;
+        reset_playlist(pls);
+        return ret;
+    }
+    /* the time base is the one of the segments now */
+    if (av_cmp_q(time_base, st->time_base)) {
+        if (st->start_time != AV_NOPTS_VALUE)
+            st->start_time = av_rescale_q(st->start_time, time_base, st->time_base);
+        if (sti->cur_dts != AV_NOPTS_VALUE && !is_relative(sti->cur_dts))
+            sti->cur_dts = av_rescale_q(sti->cur_dts, time_base, st->time_base);
+    }
+    pls->on_demand = 0;
+    /* ts_offset compares the starts of the playlists. In a live window the
+     * first packet read now is not the start, its distance is the time played
+     * so far and would be waited for when this playlist is selected again. */
+    if (!first && pls_is_live(pls))
+        pls->ts_offset = 0;
+    update_noheader_flag(s);
+    av_log(s, AV_LOG_VERBOSE, "Audio playlist %d opened on demand\n", pls->index);
+    return av_dict_set(&st->metadata, "hls_on_demand", NULL, 0);
+}
+
 static int recheck_discard_flags(AVFormatContext *s, int first)
 {
     HLSContext *c = s->priv_data;
@@ -4277,7 +4530,41 @@ static int recheck_discard_flags(AVFormatContext *s, int first)
         if (pls->broken || pls->excluded) {
             continue;
         }
-        if (cur_needed && !pls->needed) {
+        if (pls->on_demand) {
+            int ret;
+
+            if (!cur_needed) {
+                pls->open_failures = 0;
+                continue;
+            }
+            if (pls->open_failures &&
+                (pls->open_failures >= MAX_OPEN_FAILURES ||
+                 av_gettime_relative() < pls->open_retry_time))
+                continue;
+            ret = open_listed_playlist(s, pls, first);
+            if (ret == AVERROR_EXIT || ret == AVERROR(ENOMEM))
+                return ret;
+            if (ret < 0) {
+                /* At the start once only: the caller sees that the stream
+                 * still has "hls_on_demand". Later again after a while, the
+                 * others play on meanwhile. */
+                av_log(s, AV_LOG_WARNING, "Audio playlist %d failed to open: %s\n",
+                       i, av_err2str(ret));
+                pls->open_failures = first ? MAX_OPEN_FAILURES : pls->open_failures + 1;
+                pls->open_retry_time = av_gettime_relative() + AV_TIME_BASE;
+                continue;
+            }
+            pls->needed = 1;
+            changed = 1;
+            if (c->cur_timestamp != AV_NOPTS_VALUE) {
+                /* catch up */
+                pls->seek_timestamp = c->cur_timestamp;
+                pls->seek_flags = AVSEEK_FLAG_ANY;
+                pls->seek_stream_index = -1;
+                pls->seek_first_key = 0;
+            }
+            av_log(s, AV_LOG_INFO, "Now receiving playlist %d, segment %"PRId64"\n", i, pls->cur_seq_no);
+        } else if (cur_needed && !pls->needed) {
             if (pls->is_subtitle && !pls->last_load_time) {
                 /* a subtitle rendition selected for the first time */
                 int ret;
@@ -4982,6 +5269,8 @@ static const AVOption hls_options[] = {
         OFFSET(hls_quality_mode), AV_OPT_TYPE_INT, {.i64 = 0}, 0, 2, FLAGS},
     {"hls_audio_default_only", "Only open default audio renditions when a group has a default",
         OFFSET(hls_audio_default_only), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, FLAGS},
+    {"hls_open_on_demand", "List the audio renditions from the master playlist and open only those the caller selects (AVStream.discard, all start with AVDISCARD_ALL)",
+        OFFSET(hls_open_on_demand), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, FLAGS},
     {"live_start_index", "segment index to start live streams at (negative values are from the end)",
         OFFSET(live_start_index), AV_OPT_TYPE_INT, {.i64 = LIVE_START_INDEX_AUTO}, INT_MIN, INT_MAX, FLAGS, .unit = "live_start_index"},
     {"auto", "-3, the first segment for EVENT playlists", 0, AV_OPT_TYPE_CONST, {.i64 = LIVE_START_INDEX_AUTO}, 0, 0, FLAGS, .unit = "live_start_index"},
